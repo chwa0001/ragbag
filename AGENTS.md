@@ -158,6 +158,92 @@ pyproject.toml
 
 ---
 
+## Frontend Technology Stack
+
+The frontend lives in `frontend/` and is a React + TypeScript application.
+
+Required technologies:
+
+- React 19
+- Vite (bundler + dev server)
+- TypeScript
+- MUI (Material UI v6) for components and theming
+- react-router-dom for routing
+- npm for package management
+
+Do not introduce alternative frameworks unless there is a strong technical justification.
+
+### Frontend Project Structure
+
+```text
+frontend/
+├── src/
+│   ├── components/    — reusable UI components
+│   ├── pages/         — route-level page components
+│   ├── hooks/         — custom React hooks
+│   ├── types/         — TypeScript type definitions
+│   ├── utils/         — helper functions
+│   ├── App.tsx        — root component, providers, routing
+│   ├── main.tsx       — entry point, render setup
+│   ├── index.css      — global styles
+│   ├── theme.ts       — MUI theme config
+│   └── vite-env.d.ts  — Vite type declarations
+├── public/            — static assets
+├── package.json
+├── tsconfig.json
+├── vite.config.ts
+└── eslint.config.js
+```
+
+### Frontend Code Quality Standards
+
+Always:
+
+- use TypeScript with strict mode
+- co-locate styles with components (MUI `sx` prop preferred over external CSS)
+- keep components small and focused (single responsibility)
+- use inline functional SVG icons instead of icon libraries to avoid peer dependency conflicts
+- extract API base URLs via `import.meta.env.VITE_API_URL` with sensible defaults
+- use `createRoot` from `react-dom/client`, not `react-dom`
+- handle loading, error, and empty states in every component that talks to the API
+
+Avoid:
+
+- `any` types — use proper interfaces for all API responses
+- global state management libraries unless complexity demands it
+- CSS-in-JS solutions other than MUI `sx`
+- hardcoding API URLs — always use env vars or defaults
+- unnecessary re-renders — use `useCallback`, `useMemo` only when measured
+
+### Frontend State Management
+
+When a component manages state that persists across user interactions (e.g. chat message history, form data, loading/error states):
+
+- Keep state local to the component unless multiple components need it
+- Use `useState` for simple values, `useReducer` for complex state transitions
+- Use `useRef` for non-render values ( DOM refs, previous values, timers)
+- Use `useEffect` only for side effects (API calls, subscriptions, scroll behavior)
+- Never store derived data in state — compute it during render
+- Always sanitize user input before sending to the API
+- Use proper TypeScript interfaces for all state shapes (no `any`)
+
+When state needs to be shared across components:
+
+- Lift state up to the closest common ancestor
+- Use React Context only when state is truly global (theme, auth)
+- Do not introduce Redux, Zustand, or Jotai unless the app complexity demands it
+
+### Frontend Development Workflow
+
+- Run `npm run dev` from `frontend/` for development
+- Run `npm run build` from `frontend/` to verify production builds
+- Run `npm run lint` from `frontend/` for ESLint checks
+- The frontend builds to `backend/build/` for static serving
+- Do not commit `node_modules/`
+- Always run `npm run build` before claiming frontend work is complete
+
+---
+
 ## Code Quality Standards
 
 Always:

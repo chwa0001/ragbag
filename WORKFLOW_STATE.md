@@ -1,9 +1,9 @@
 # Workflow State
 
 ## Current Status
-- Active role: Linter (pending)
-- Current task: Build full RAG chatbot project
-- Overall status: In progress — all security fixes implemented, awaiting linter
+- Active role: Complete
+- Current task: Frontend rework from text editor to chat UI
+- Overall status: Complete — backend RAG pipeline functional, frontend rewritten to chat UI
 
 ## Open Questions
 - Required Ollama models not installed: `gemma4:26b-mlx` (LLM) and `qwen3-embedding:8b` (embeddings). User needs to pull these before RAG will function.
@@ -251,3 +251,44 @@ Reviewed the full RAG chatbot codebase for security and privacy concerns. The ap
 ### Handoff
 - **Next agent:** implementor (security fixes)
 - **Notes:** Priority by severity: Finding 1 (exception leak) > Finding 2 (auth) + Finding 3 (rate limiting) + Finding 4 (path traversal) + Finding 5 (prompt injection) > Finding 6 + 7 (minor). The `slowapi` package is already in `pyproject.toml`. After fixes, integration tests should verify: (a) error response is generic, (b) path traversal is rejected, (c) API key auth is enforced, (d) rate limiting works.
+
+## Implementor — RAG Bug Fix
+
+### Changes Made
+- `app/services/rag_service.py`
+  - Replaced `result.get("answer", "No response generated.")` with call to `_extract_answer_from_result(result)` — LangGraph returns answers in `result["messages"]`, not as a top-level key
+  - Removed `{context: docs}` param from `chat_chain.invoke()` — the `retrieve_documents` tool already handles retrieval internally
+  - Added `_extract_answer_from_result()` helper that walks `messages` in reverse and returns the last `AIMessage` content
+- `app/rag/chain.py`
+  - Removed dead `_extract_answer()` function
+- `tests/test_rag_service.py`
+  - Updated mock to use LangGraph result format: `{"messages": [AIMessage(content="...")]}`
+
+### Tests
+- `uv run pytest tests/ -v` — Result: All 25 passed
+
+### Handoff
+- RAG retrieval is now functional. The `retrieve_documents` tool correctly injects context into the ReAct agent.
+
+## Frontend
+
+### Changes Made
+- `App.tsx` — Removed unused imports (`main.css`, old Home component), simplified to just routes
+- `routes.tsx` — Changed route from Home to Chat component
+- `main.tsx` — Upgraded to `react-dom/client` API (`createRoot`), added `StrictMode`, cleaned up import order
+- `components/home.tsx` — Complete rewrite from text-editing UI to chat interface: message list with user/assistant bubbles, auto-scroll, Send button, Enter key to submit, loading spinner, error snackbar, source citations with scores, inline SVG avatars (no MUI icons dependency)
+- `index.css` — Simplified to light theme defaults, removed old Vite boilerplate styles
+- `main.css` — Deleted (unused after App.tsx rewrite)
+
+### Decisions
+- Used inline functional SVG icons instead of `@mui/icons-material` to avoid MUI v6/v9 peer dep conflict
+- Chat component defaults to `VITE_API_URL=http://localhost:8000/api/v1`
+- Build output goes to `backend/build/` for static serving
+- All chat state (messages, input, loading, error) is kept local to the `Chat` component via `useState`
+
+### Verification
+- `npm run build` — Result: Passed
+
+### Handoff
+- Next agent: Depends on what the user wants next (e.g., lint check, .env setup, or further frontend iterations)
+- Notes: Frontend rework is complete. Build passes. No lint command has been run yet.
