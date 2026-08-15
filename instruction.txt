@@ -1,0 +1,54 @@
+Build a production-ready Python RAG chatbot using:
+
+Technology Stack:
+- FastAPI
+- LangChain
+- ChromaDB
+- Ollama (local LLM)
+- Ollama embeddings
+- Python 3.12
+- uv for dependency management
+
+Requirements:
+- Use Ollama running locally at http://localhost:11434
+- Configure the chat model through environment variables
+- Configure the embedding model through environment variables
+- Load documents from ./data
+- Support PDF and Markdown files
+- Implement document chunking and embedding generation
+- Store vectors in a persistent ChromaDB database
+- Create an ingestion script to build/update the vector store
+- Create a retrieval pipeline that returns the top relevant chunks
+- Expose a FastAPI endpoint POST /chat
+- Return both the answer and retrieved source documents
+- Use LangChain integrations for Ollama instead of OpenAI
+- Read all configuration from .env
+- Include logging and error handling
+- Add type hints throughout the codebase
+
+Project Structure:
+app/
+  api/
+  services/
+  rag/
+  models/
+  config/
+scripts/
+  ingest.py
+data/
+chroma_db/
+tests/
+
+Deliverables:
+- Complete project structure
+- Updated pyproject.toml
+- .env.example
+- FastAPI application
+- Document ingestion pipeline
+- RAG retrieval and generation pipeline
+- README with setup and run instructions
+
+You can check your default ollama model using:
+`ollama ls`
+
+Use local Ollama only. Do not use OpenAI APIs or cloud-hosted services.
