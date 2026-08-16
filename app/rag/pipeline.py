@@ -4,11 +4,11 @@ import logging
 import os
 from pathlib import Path
 
-from langchain_community.document_loaders import DirectoryLoader, PyPDFLoader
-from langchain_community.vectorstores import Chroma
+from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_ollama import OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from pypdf import PdfReader
 
 from app.config import settings
 
@@ -21,6 +21,26 @@ def _get_embedding_model() -> OllamaEmbeddings:
         model=settings.ollama_embedding_model,
         base_url=settings.ollama_base_url,
     )
+
+
+def _load_pdf(path: Path) -> list[Document]:
+    """Extract text from a PDF and return one Document per non-empty page."""
+    docs: list[Document] = []
+    try:
+        reader = PdfReader(str(path))
+    except Exception:
+        logger.warning("Could not read PDF %s; skipping", path, exc_info=True)
+        return docs
+    for i, page in enumerate(reader.pages, 1):
+        text = (page.extract_text() or "").strip()
+        if text:
+            docs.append(
+                Document(
+                    page_content=text,
+                    metadata={"source": str(path), "page": i},
+                )
+            )
+    return docs
 
 
 def load_documents(
@@ -42,12 +62,18 @@ def load_documents(
         logger.warning("Data directory does not exist: %s", data_dir)
         return None
 
-    md_docs = DirectoryLoader(str(data_path), glob="**/*.md").load()
-    pdf_docs = DirectoryLoader(
-        str(data_path),
-        glob="**/*.pdf",
-        loader_cls=PyPDFLoader,  # type: ignore[arg-type]
-    ).load()
+    md_docs: list[Document] = []
+    for path in sorted(data_path.rglob("*.md")):
+        md_docs.append(
+            Document(
+                page_content=path.read_text(encoding="utf-8"),
+                metadata={"source": str(path)},
+            )
+        )
+
+    pdf_docs: list[Document] = []
+    for path in sorted(data_path.rglob("*.pdf")):
+        pdf_docs.extend(_load_pdf(path))
 
     all_docs = md_docs + pdf_docs
     if not all_docs:
@@ -65,7 +91,7 @@ def chunk_documents(docs: list[Document]) -> list[Document]:
         chunk_overlap=settings.chunk_overlap,
         separators=["\n\n", "\n", ". ", " ", ""],
     )
-    chunks = splitter.split_documents(docs)
+    chunks: list[Document] = splitter.split_documents(docs)
     logger.info("Split documents into %d chunks", len(chunks))
     return chunks
 
@@ -81,7 +107,6 @@ def persist_vector_store(
         embedding=embeddings,
         persist_directory=persist_dir,
     )
-    vector_store.persist()
     logger.info("Persisted vector store to %s", persist_dir)
     return vector_store
 

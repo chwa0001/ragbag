@@ -2,18 +2,19 @@
 
 ## Current Status
 - Active role: Complete
-- Current task: Codebase review + bug fixes (quality gates + retrieval correctness)
-- Overall status: Complete — ruff/mypy/pytest all green; two real RAG bugs fixed
+- Current task: Follow-up cleanup (deprecation migration, README, linter fix, rate limit)
+- Overall status: Complete — ruff/mypy/pytest all green; langchain-community removed
 
 ## Next Steps to Continue (resume here)
-The codebase is in a clean, passing state. Pick up any of the following:
-1. **Write the README** (currently empty, 0 bytes). AGENTS.md requires: setup, dependency install
-   (via `uv`), Ollama model setup (`ollama pull`), ingestion workflow, API usage examples, dev workflow.
-2. **Fix `scripts/linter.py`** — it calls `pip install`, violating the uv-only rule in AGENTS.md.
-   Replace with `uv run ruff ...` / `uv run mypy ...` invocations (tools are already deps in pyproject.toml).
-3. **Migrate langchain-community usage** — `DirectoryLoader`/`PyPDFLoader` are sunset. Move to standalone
-   integration packages (e.g. `langchain-pypdf`, `langchain-chroma`).
-4. **Reconsider rate limit** — `5/minute` (`app/api/routes.py`) is low for an interactive chat endpoint.
+Done in this session:
+1. ✅ **Wrote the README** — setup, `uv` dependency install, Ollama model setup, ingestion workflow,
+   API usage examples, dev workflow.
+2. ✅ **Fixed `scripts/linter.py`** — replaced `pip install` with `uv run` (uv-only rule satisfied).
+3. ✅ **Migrated off langchain-community** — `DirectoryLoader`/`PyPDFLoader`/`Chroma` replaced with
+   `langchain-chroma` + `pypdf` + direct directory walk; `DirectoryLoader`/`PyPDFLoader` no longer imported.
+4. ✅ **Reconsidered rate limit** — now configurable via `RATE_LIMIT_PER_MINUTE` (default 60/minute).
+
+Remaining (optional):
 5. **Run a live end-to-end test** — requires the Ollama models (see Open Questions). Verify the `/chat`
    endpoint returns a real answer with real source scores.
 
@@ -24,7 +25,8 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run p
 
 ## Open Questions
 - Ollama models: `gemma4:26b-mlx` (LLM) and `qwen3-embedding:8b` (embeddings).
-   - Status per user: "Installed the models already." Verify with `ollama ls` before the live e2e test (Next Steps #5).
+     - Status per user: "Installed the models already."
+     - Verified with `ollama ls`: both `gemma4:26b-mlx` and `qwen3-embedding:8b` are present locally.
 
 ### Blockers
 - None. All quality gates green; no live integration test has been run against a real Ollama server yet.
@@ -356,3 +358,62 @@ Reviewed the full RAG chatbot codebase for security and privacy concerns. The ap
 ### Handoff
 - Next agent: None required. All quality gates green and both real bugs fixed.
 - Notes: Remaining items are doc/process (README, linter.py, deprecation) — pick up separately.
+
+
+## Implementor — Follow-up Cleanup (deprecation migration, README, linter, rate limit)
+
+### Changes Made
+- `app/rag/pipeline.py`
+    - Removed all `langchain_community` imports (`DirectoryLoader`, `PyPDFLoader`, `Chroma`).
+    - Switched to `langchain_chroma.Chroma` for the vector store and `pypdf.PdfReader` for
+      text extraction. Markdown and PDF are now loaded by walking the data directory with
+      `Path.rglob`, which also keeps the existing directory-traversal protection intact.
+    - A new `_load_pdf` helper builds one `Document` per non-empty PDF page (with `source` and
+      `page` metadata), replacing `PyPDFLoader`.
+    - `persist_vector_store` no longer calls `.persist()` — `langchain_chroma.Chroma.from_documents`
+      with `persist_directory` persists automatically in v1.1.0.
+    - Added explicit `list[Document]` type annotation on `chunk_documents`'s `chunks` to satisfy
+      `mypy` strict mode (`no-any-return`).
+- `pyproject.toml`
+    - Removed `langchain-community>=0.3.0`.
+    - Added `langchain-text-splitters>=0.3.0` (previously provided transitively) and
+      `langchain-chroma>=0.2.0` (new home for the `Chroma` vector store).
+- `.env.example`
+    - Added `RATE_LIMIT_PER_MINUTE=60`.
+- `app/config/__init__.py`
+    - Added `rate_limit_per_minute: int = 60` to `Settings`.
+- `app/api/routes.py`
+    - `@limiter.limit("5/minute")` → `@limiter.limit(lambda: f"{settings.rate_limit_per_minute}/minute")`
+      so the limit is configurable and testable.
+- `scripts/linter.py`
+    - Removed `shutil`/`pip install` helpers. All three checks now run via `uv run` (`uv run ruff
+      check`, `uv run ruff format --check`, `uv run mypy`), satisfying the uv-only rule in AGENTS.md.
+- `tests/test_api.py`
+    - `test_chat_rate_limit_exceeded` now patches `settings.rate_limit_per_minute = 5` so that 6
+      requests still trigger the 429 response, and restores the original value in a `finally` block.
+- `README.md`
+    - Rewritten from empty to a full project README (setup, `uv` install, Ollama model pull,
+      ingestion workflow, API usage with curl, frontend workflow, dev workflow, env-var table,
+      project structure).
+
+### Decisions
+- `langchain-pypdf` does not exist on PyPI (404), so PDF extraction uses `pypdf` directly and
+  vector storage uses `langchain-chroma`. This is the idiomatic standalone-package migration path.
+- Rate limit is now a setting (single source of truth) with a sensible interactive-chat default
+  (60/min), configurable via `RATE_LIMIT_PER_MINUTE`, and overridable in tests.
+
+### Commands Run
+- `uv sync --all-extras` — Result: Passed (install langchain-chroma + langchain-text-splitters)
+- `uv run ruff check .` — Result: Passed (All checks passed!)
+- `uv run ruff format --check .` — Result: Passed (25 files already formatted)
+- `uv run mypy .` — Result: Passed (no issues in 15 source files)
+- `uv run pytest tests/ -q` — Result: Passed (25 passed)
+- `uv run python scripts/linter.py` — Result: Passed (all three checks PASS)
+
+### Not Done
+- Live end-to-end test against a running Ollama server (requires the models, which are locally
+  installed but the test has not been run yet in this session).
+
+### Handoff
+- Next agent: None required. All four follow-up items complete; all quality gates green.
+- Notes: langchain-community is fully removed from source, pyproject, and the lockfile.

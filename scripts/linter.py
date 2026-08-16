@@ -1,22 +1,14 @@
 #!/usr/bin/env python3
 """Linter script for the RAG chatbot project.
-Runs ruff check, ruff format check, and mypy.
-Installs missing tools via pip install if needed.
+
+Runs ruff check, ruff format check, and mypy via `uv run`.
+ruff and mypy are declared as dev dependencies in pyproject.toml,
+so no separate installation step is required.
 """
 
 import os
-import shutil
 import subprocess
 import sys
-
-
-def is_available(name: str) -> bool:
-    return shutil.which(name) is not None
-
-
-def install(name: str) -> None:
-    print(f"\nInstalling {name} via pip install...")
-    subprocess.run([sys.executable, "-m", "pip", "install", name], check=True)
 
 
 def run(cmd: list[str], label: str) -> tuple[int, str]:
@@ -33,36 +25,23 @@ def run(cmd: list[str], label: str) -> tuple[int, str]:
 
 
 def main() -> None:
-    # Install missing tools
-    for tool in ["ruff", "mypy"]:
-        if not is_available(tool):
-            print(f"\n{tool} not found in PATH, installing...")
-            install(tool)
-
-    if not is_available("ruff"):
-        install("ruff")
-
     all_passed = True
-    results = {}
+    results: dict[str, tuple[str, str]] = {}
 
     # 1. ruff check
-    rc, out = run(["ruff", "check", "."], "ruff check")
+    rc, out = run(["uv", "run", "ruff", "check", "."], "ruff check")
     results["ruff check"] = ("pass" if rc == 0 else "fail", out)
     if rc != 0:
         all_passed = False
 
-    # Ensure ruff format is available before running
-    if not is_available("ruff"):
-        install("ruff")
-
     # 2. ruff format --check
-    rc, out = run(["ruff", "format", "--check", "."], "ruff format (check)")
+    rc, out = run(["uv", "run", "ruff", "format", "--check", "."], "ruff format (check)")
     results["ruff format"] = ("pass" if rc == 0 else "fail", out)
     if rc != 0:
         all_passed = False
 
     # 3. mypy
-    rc, out = run(["mypy", "."], "mypy")
+    rc, out = run(["uv", "run", "mypy", "."], "mypy")
     results["mypy"] = ("pass" if rc == 0 else "fail", out)
     if rc != 0:
         all_passed = False
@@ -72,7 +51,7 @@ def main() -> None:
     print("SUMMARY")
     print("=" * 60)
     for tool, (status, _) in results.items():
-        print(f"   {tool}: {status.upper()}")
+        print(f"    {tool}: {status.upper()}")
 
     if all_passed:
         print("\nAll lint checks passed.")

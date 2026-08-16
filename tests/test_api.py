@@ -130,18 +130,23 @@ def test_chat_api_key_not_set(mock_answer):
 
 def test_chat_rate_limit_exceeded():
     """POST /chat should return 429 when rate limit is exceeded."""
-    with patch("app.api.routes.answer_question") as mock_fn:
-        mock_fn.return_value = mock_answer
+    original_limit = settings.rate_limit_per_minute
+    settings.rate_limit_per_minute = 5
+    try:
+        with patch("app.api.routes.answer_question") as mock_fn:
+            mock_fn.return_value = mock_answer
 
-        responses = []
-        for _ in range(6):
-            resp = client.post(
-                "/api/v1/chat",
-                json={"message": "What is RAG?"},
-                headers={"X-API-Key": "test-secret-key"},
-            )
-            responses.append(resp)
+            responses = []
+            for _ in range(6):
+                resp = client.post(
+                    "/api/v1/chat",
+                    json={"message": "What is RAG?"},
+                    headers={"X-API-Key": "test-secret-key"},
+                )
+                responses.append(resp)
 
-        last_resp = responses[-1]
-        assert last_resp.status_code == 429
-        assert "detail" in last_resp.json()
+            last_resp = responses[-1]
+            assert last_resp.status_code == 429
+            assert "detail" in last_resp.json()
+    finally:
+        settings.rate_limit_per_minute = original_limit

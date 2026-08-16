@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     # Authentication
     rag_api_key: str = ""
 
+    # Rate limiting
+    rate_limit_per_minute: int = 60
+
     # API configuration
     host: str = "0.0.0.0"
     port: int = 8000

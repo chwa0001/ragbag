@@ -32,7 +32,7 @@ def verify_api_key(x_api_key: str = Header(default=None)) -> bool:
     dependencies=[Depends(verify_api_key)],
     tags=["chat"],
 )
-@limiter.limit("5/minute")
+@limiter.limit(lambda: f"{settings.rate_limit_per_minute}/minute")
 async def chat(request: Request, body: ChatRequest) -> ChatResponse:
     """Handle a user query and return the generated answer with source documents.
 
