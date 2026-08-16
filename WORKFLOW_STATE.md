@@ -2,8 +2,8 @@
 
 ## Current Status
 - Active role: Complete
-- Current task: Serve built frontend as static files from FastAPI (single-origin for prod + local verify)
-- Overall status: Complete — static mount + SPA fallback added to `main.py`; all runtime + pytest checks green
+- Current task: Idempotent single-file ingest + knowledge-base inspection (route/model/CLI/tests)
+- Overall status: Complete — all quality gates green (ruff, mypy, pytest 32 passed, frontend lint + build)
 
 ## This Session — Static file serving (no `npm run dev`)
 - Goal: run live verification without the Vite dev server; serve the built SPA so nginx can proxy in prod from the same code path.
@@ -481,3 +481,41 @@ Reviewed the full RAG chatbot codebase for security and privacy concerns. The ap
 - Next agent: None required. Frontend can now ingest files and chat works end-to-end.
 - Notes: Before live verification, start the backend with `uv run uvicorn main:app --port 8000`
   and the frontend dev server with `npm run dev` (in `frontend/`), then click Upload in the header.
+
+## Implementor — Idempotent Single-File Ingest + Knowledge-Base Inspection
+
+### Changes Made
+- `app/rag/pipeline.py`
+   - Added `_get_chroma_collection(persist_dir)` — returns a raw `chromadb.Collection` (created if missing) for a persist dir.
+   - Added `load_file(path)` — load a single PDF/Markdown file into `Document`s, each stamped with a stable `source` (file name).
+   - Added `ingest_file(path, persist_dir)` — load → chunk → upsert a single file; returns status/result dict.
+   - Added `upsert_file(chunks, persist_dir)` — deletes existing chunks per `source` first, then adds new ones, making re-ingest idempotent.
+   - Added `list_knowledge_base(persist_dir)` and `purge_source(source, persist_dir)` for inspection/cleanup.
+- `app/services/rag_service.py`
+   - Added `ingest_single_file(path)` (delegates to `pipeline.ingest_file`).
+   - Added `knowledge_base_summary()` (delegates to `list_knowledge_base`); returned type widened to `dict[str, Any]` to satisfy mypy.
+- `app/models/chat.py`
+   - Added `SourceSummary` and `KnowledgeBaseResponse` pydantic models for the new endpoint.
+- `app/api/routes.py`
+   - `POST /ingest` now ingests only the uploaded file via `ingest_single_file` (was whole-directory); path-traversal guard retained.
+   - Added `GET /knowledge-base` returning `KnowledgeBaseResponse` (total chunks + per-source breakdown).
+- `scripts/inspect.py` (new)
+   - CLI to list knowledge-base sources/chunks, or `--purge SOURCE` to delete one file's chunks. `print_summary` typed `dict[str, Any]` for mypy.
+- `tests/test_api.py`
+   - Added/updated tests for the single-file ingest flow and the `GET /knowledge-base` endpoint (incl. 401 path).
+
+### Decisions
+- Idempotency is achieved by deleting chunks for a `source` before adding new ones (delete-then-add upsert), rather than relying on Chroma's upsert by id.
+- Per-file `source` = bare file name, set by the route (already sanitized) and reaffirmed by `load_file`.
+
+### Commands Run
+- `uv run ruff format --check .` — Result: Passed (26 files already formatted)
+- `uv run ruff check .` — Result: Passed (All checks passed!)
+- `uv run mypy .` — Result: Passed (no issues in 16 source files; fixed 6 errors from `dict[str, object]` return types by switching to `dict[str, Any]`)
+- `uv run pytest tests/ -q` — Result: Passed (32 passed, 1 warning — StarletteDeprecationWarning, pre-existing)
+- `npm run lint` (frontend) — Result: Passed (clean)
+- `npm run build` (frontend) — Result: Passed (built to `../../backend/build/`)
+
+### Handoff
+- Next agent: None required. All quality gates green.
+- Notes: No live end-to-end run against a real Ollama server (requires `ollama run` for both models).

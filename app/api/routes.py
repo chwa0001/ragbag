@@ -1,6 +1,7 @@
 """FastAPI routes for the RAG chatbot API."""
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -8,8 +9,19 @@ from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, Up
 
 from app.api.rate_limit import limiter
 from app.config import settings
-from app.models.chat import ChatRequest, ChatResponse, IngestResponse, SourceDoc
-from app.services.rag_service import answer_question, ingest_documents
+from app.models.chat import (
+    ChatRequest,
+    ChatResponse,
+    IngestResponse,
+    KnowledgeBaseResponse,
+    SourceDoc,
+    SourceSummary,
+)
+from app.services.rag_service import (
+    answer_question,
+    ingest_single_file,
+    knowledge_base_summary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -68,11 +80,12 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
 )
 @limiter.limit(lambda: f"{settings.rate_limit_per_minute}/minute")
 async def ingest(request: Request, file: UploadFile = File(...)) -> IngestResponse:
-    """Receive an uploaded document, store it in the data directory, and ingest it.
+    """Receive an uploaded document, store it in the data directory, and ingest only it.
 
     The file is validated for extension, its name is sanitized to block path
-    traversal, and it is written into the configured ``data_directory`` before
-    the existing ingestion pipeline runs over that directory.
+    traversal, and it is written into the configured ``data_directory``. Only the
+    uploaded file is ingested, and re-uploading the same file replaces its
+    previous chunks instead of duplicating them.
     """
     allowed_extensions = {".pdf", ".md"}
     filename = Path(file.filename or "").name
@@ -85,13 +98,21 @@ async def ingest(request: Request, file: UploadFile = File(...)) -> IngestRespon
             detail="Only .pdf and .md files are supported.",
         )
 
-    data_dir = Path(settings.data_directory)
+    data_dir = Path(settings.data_directory).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
-    destination = data_dir / filename
+    destination = (data_dir / filename).resolve()
+
+    # Re-verify the resolved destination is still inside the data directory.
+    if not str(destination).startswith(str(data_dir) + os.sep):
+        raise HTTPException(status_code=400, detail="Invalid file path.")
+
     destination.write_bytes(await file.read())
 
     try:
-        result: dict[str, Any] = ingest_documents(str(settings.data_directory))
+        result: dict[str, Any] = ingest_single_file(destination)
+    except ValueError as exc:
+        logger.warning("Unsupported file during ingestion: %s", exc)
+        raise HTTPException(status_code=400, detail=str(exc))
     except Exception:
         logger.error("Error during ingestion", exc_info=True)
         raise HTTPException(status_code=500, detail="An internal error occurred.")
@@ -101,4 +122,26 @@ async def ingest(request: Request, file: UploadFile = File(...)) -> IngestRespon
         documents_loaded=int(result.get("documents_loaded", 0)),
         chunks_created=int(result.get("chunks_created", 0)),
         message=str(result.get("message", "")),
+    )
+
+
+@router.get(
+    "/knowledge-base",
+    response_model=KnowledgeBaseResponse,
+    summary="Inspect what is stored in the knowledge base",
+    dependencies=[Depends(verify_api_key)],
+    tags=["ingest"],
+)
+@limiter.limit(lambda: f"{settings.rate_limit_per_minute}/minute")
+async def knowledge_base(request: Request) -> KnowledgeBaseResponse:
+    """Return the total chunk count and a per-source (file) breakdown."""
+    summary = knowledge_base_summary()
+    sources = [
+        SourceSummary(source=src["source"], chunks=int(src["chunks"]))
+        for src in summary.get("sources", [])
+    ]
+    return KnowledgeBaseResponse(
+        total_chunks=int(summary.get("total_chunks", 0)),
+        source_count=int(summary.get("source_count", 0)),
+        sources=sources,
     )

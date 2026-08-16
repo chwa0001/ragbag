@@ -31,3 +31,18 @@ class IngestResponse(BaseModel):
     documents_loaded: int = 0
     chunks_created: int = 0
     message: str = ""
+
+
+class SourceSummary(BaseModel):
+    """Per-source (file) chunk count inside the knowledge base."""
+
+    source: str
+    chunks: int
+
+
+class KnowledgeBaseResponse(BaseModel):
+    """Response describing the contents of the vector store."""
+
+    total_chunks: int = 0
+    source_count: int = 0
+    sources: list[SourceSummary] = Field(default_factory=list)

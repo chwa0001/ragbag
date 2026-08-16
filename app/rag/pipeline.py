@@ -2,8 +2,11 @@
 
 import logging
 import os
+from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
+import chromadb
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_ollama import OllamaEmbeddings
@@ -13,6 +16,8 @@ from pypdf import PdfReader
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_COLLECTION_NAME = "langchain"
 
 
 def _get_embedding_model() -> OllamaEmbeddings:
@@ -137,3 +142,128 @@ def search_vector_store(
         docs.append(doc)
     logger.info("Retrieved %d relevant documents for query", len(docs))
     return docs
+
+
+def _get_chroma_collection(
+    persist_dir: str = settings.chroma_persist_directory,
+) -> chromadb.Collection:
+    """Return a raw ChromaDB collection (created if missing) for the persist dir."""
+    client = chromadb.PersistentClient(path=persist_dir)
+    return client.get_or_create_collection(name=_DEFAULT_COLLECTION_NAME)
+
+
+def load_file(path: Path) -> list[Document]:
+    """Load a single PDF or Markdown file into Documents.
+
+    Each document carries a stable ``source`` (the file name) so the same file
+    can be re-ingested without creating duplicate chunks.
+    """
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        docs = _load_pdf(path)
+    elif suffix == ".md":
+        text = path.read_text(encoding="utf-8").strip()
+        docs = [Document(page_content=text, metadata={"source": path.name})] if text else []
+    else:
+        raise ValueError(f"Unsupported file type: {suffix}")
+
+    # Stamp the stable source key onto every page/chunk.
+    for doc in docs:
+        doc.metadata = {**doc.metadata, "source": path.name}
+    return docs
+
+
+def ingest_file(
+    path: Path,
+    persist_dir: str = settings.chroma_persist_directory,
+) -> dict[str, str | int]:
+    """Load, chunk, and idempotently store a single file.
+
+    Returns a result dict with ``status``, ``documents_loaded``, ``chunks_created``
+    and ``message``. Re-ingesting the same file replaces its previous chunks.
+    """
+    docs = load_file(path)
+    if not docs:
+        return {"status": "error", "message": "No text could be extracted from the file."}
+
+    chunks = chunk_documents(docs)
+    if not chunks:
+        return {"status": "error", "message": "The file produced no chunks to store."}
+
+    upsert_file(chunks, persist_dir)
+    logger.info(
+        "Ingested %s: %d chunks from %d document(s)",
+        path.name,
+        len(chunks),
+        len(docs),
+    )
+    return {
+        "status": "success",
+        "documents_loaded": len(docs),
+        "chunks_created": len(chunks),
+    }
+
+
+def upsert_file(
+    chunks: list[Document],
+    persist_dir: str = settings.chroma_persist_directory,
+) -> None:
+    """Add chunks, replacing any existing chunks for the same source.
+
+    Deleting by ``source`` first makes re-ingesting the same file idempotent: a
+    second upload updates the knowledge base instead of creating duplicates.
+    """
+    collection = _get_chroma_collection(persist_dir)
+    sources = {c.metadata["source"] for c in chunks if c.metadata.get("source")}
+    for source in sources:
+        collection.delete(where={"source": source})
+    if chunks:
+        embeddings = _get_embedding_model()
+        vector_store = Chroma(
+            persist_directory=persist_dir,
+            embedding_function=embeddings,
+        )
+        vector_store.add_documents(documents=chunks)
+    logger.info("Upserted %d chunks across %d source(s)", len(chunks), len(sources))
+
+
+def list_knowledge_base(
+    persist_dir: str = settings.chroma_persist_directory,
+) -> dict[str, Any]:
+    """Summarize what is stored in the vector database.
+
+    Reports the total number of chunks and a per-source breakdown (file name ->
+    chunk count), so callers can inspect the knowledge base without the LLM.
+    """
+    collection = _get_chroma_collection(persist_dir)
+    total = collection.count()
+    per_source: dict[str, int] = defaultdict(int)
+    offset = 0
+    batch = 1000
+    while True:
+        result = collection.get(limit=batch, offset=offset, include=["metadatas"])
+        metadatas = result.get("metadatas") or []
+        for meta in metadatas:
+            source = (meta or {}).get("source", "unknown")
+            per_source[str(source)] += 1
+        fetched = len(metadatas)
+        offset += fetched
+        if fetched < batch or offset >= total:
+            break
+    sources = [
+        {"source": name, "chunks": count}
+        for name, count in sorted(per_source.items(), key=lambda kv: kv[0])
+    ]
+    return {"total_chunks": total, "source_count": len(sources), "sources": sources}
+
+
+def purge_source(
+    source: str,
+    persist_dir: str = settings.chroma_persist_directory,
+) -> int:
+    """Delete all chunks for a single source (file name); returns the count removed."""
+    collection = _get_chroma_collection(persist_dir)
+    result = collection.delete(where={"source": source})
+    deleted = int(result.get("deleted", 0))
+    logger.info("Purged %d chunk(s) for source %s", deleted, source)
+    return deleted

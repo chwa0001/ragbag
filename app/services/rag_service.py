@@ -1,13 +1,18 @@
 """Services layer: orchestrates RAG pipeline and LLM chain to answer user queries."""
 
 import logging
+from pathlib import Path
 from typing import Any
 
 from langchain_core.documents import Document
 
 from app.rag.chain import create_chat_chain
 from app.rag.pipeline import (
+    chunk_documents,
     get_vector_store,
+    ingest_file,
+    list_knowledge_base,
+    load_documents,
     persist_vector_store,
     search_vector_store,
 )
@@ -22,8 +27,6 @@ def ingest_documents(
 
     Returns metadata about the ingestion process.
     """
-    from app.rag.pipeline import chunk_documents, load_documents
-
     docs = load_documents(data_dir)
     if not docs:
         return {"status": "error", "message": "No documents found to ingest"}
@@ -37,6 +40,20 @@ def ingest_documents(
         "documents_loaded": len(docs),
         "chunks_created": len(chunks),
     }
+
+
+def ingest_single_file(path: Path) -> dict[str, str | int]:
+    """Ingest a single uploaded file idempotently.
+
+    Re-ingesting the same file replaces its previous chunks instead of
+    duplicating them, so the knowledge base reflects the latest version.
+    """
+    return ingest_file(path)
+
+
+def knowledge_base_summary() -> dict[str, Any]:
+    """Return a summary of what is stored in the vector database."""
+    return list_knowledge_base()
 
 
 def answer_question(
@@ -100,9 +117,7 @@ def _extract_answer(result: Any) -> str:
     return "No answer generated."
 
 
-def _build_context(
-    docs: list[Document],
-) -> str:
+def _build_context(docs: list[Document]) -> str:
     """Build a delimited context string for prompt injection."""
     parts: list[str] = []
     for i, doc in enumerate(docs, 1):

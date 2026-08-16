@@ -163,7 +163,7 @@ def temp_data_dir(tmp_path):
 
 def test_ingest_success(api_key_header, temp_data_dir):
     """POST /ingest with a valid markdown file should ingest and return success."""
-    with patch("app.api.routes.ingest_documents") as mock_fn:
+    with patch("app.api.routes.ingest_single_file") as mock_fn:
         mock_fn.return_value = {
             "status": "success",
             "documents_loaded": 1,
@@ -208,8 +208,12 @@ def test_ingest_unauthorized_without_api_key(api_key_header, temp_data_dir):
 
 def test_ingest_sanitizes_filename(api_key_header, temp_data_dir):
     """Path traversal in the filename should be stripped to a bare name."""
-    with patch("app.api.routes.ingest_documents") as mock_fn:
-        mock_fn.return_value = {"status": "success", "documents_loaded": 1, "chunks_created": 1}
+    with patch("app.api.routes.ingest_single_file") as mock_fn:
+        mock_fn.return_value = {
+            "status": "success",
+            "documents_loaded": 1,
+            "chunks_created": 1,
+        }
 
         resp = client.post(
             "/api/v1/ingest",
@@ -219,3 +223,49 @@ def test_ingest_sanitizes_filename(api_key_header, temp_data_dir):
         assert resp.status_code == 200
         assert (temp_data_dir / "evil.md").exists()
         assert not (temp_data_dir.parent / "evil.md").exists()
+
+
+def test_ingest_returns_error_for_unreadable_file(api_key_header, temp_data_dir):
+    """POST /ingest whose ingest raises should surface a generic 500."""
+    with patch("app.api.routes.ingest_single_file") as mock_fn:
+        mock_fn.side_effect = RuntimeError("boom")
+
+        resp = client.post(
+            "/api/v1/ingest",
+            files={"file": ("note.md", b"# x", "text/markdown")},
+            headers=api_key_header,
+        )
+        assert resp.status_code == 500
+        assert resp.json()["detail"] == "An internal error occurred."
+
+
+def test_knowledge_base_endpoint(api_key_header):
+    """GET /knowledge-base should return a summary of stored sources."""
+    with patch("app.api.routes.knowledge_base_summary") as mock_fn:
+        mock_fn.return_value = {
+            "total_chunks": 5,
+            "source_count": 2,
+            "sources": [
+                {"source": "a.md", "chunks": 3},
+                {"source": "b.pdf", "chunks": 2},
+            ],
+        }
+
+        resp = client.get("/api/v1/knowledge-base", headers=api_key_header)
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total_chunks"] == 5
+        assert data["source_count"] == 2
+        assert [s["source"] for s in data["sources"]] == ["a.md", "b.pdf"]
+
+
+def test_knowledge_base_unauthorized():
+    """GET /knowledge-base with a wrong API key should return 401."""
+    original = settings.rag_api_key
+    settings.rag_api_key = "secret"
+    try:
+        resp = client.get("/api/v1/knowledge-base", headers={"X-API-Key": "wrong"})
+        assert resp.status_code == 401
+    finally:
+        settings.rag_api_key = original
