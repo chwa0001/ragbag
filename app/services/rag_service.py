@@ -53,9 +53,8 @@ def answer_question(
         logger.error("ChromaDB vector store not found")
         return {
             "answer": (
-                "I'm sorry, I could not load "
-                "the knowledge base. Please ensure "
-                "documents have been ingested."
+                "I'm sorry, I could not load the knowledge base. "
+                "Please ensure documents have been ingested."
             ),
             "sources": [],
         }
@@ -75,35 +74,45 @@ def answer_question(
             "sources": [],
         }
 
-    # Search for relevant documents
+    # Search for relevant documents (scores are attached to metadata)
     docs = search_vector_store(vector_store, query, k=k)
     sources = _format_sources(docs)
+    context = _build_context(docs)
 
-    # Generate response using the RAG chain
+    # Generate response using the RAG chain with the retrieved context injected
     chat_chain = create_chat_chain()
-    result = chat_chain.invoke({"input": query})
-
-    answer = _extract_answer_from_result(result)
+    result = chat_chain.invoke({"input": query, "context": context})
 
     return {
-        "answer": answer,
+        "answer": _extract_answer(result),
         "sources": sources,
     }
 
 
-def _extract_answer_from_result(result: dict[str, Any]) -> str:
-    """Extract the final answer string from a langgraph result dict."""
-    from langchain_core.messages import AIMessage
-
-    if not isinstance(result, dict):
-        return "No answer generated."
-    messages_raw = result.get("messages", [])
-    if not isinstance(messages_raw, list):
-        return "No answer generated."
-    for entry in reversed(messages_raw):
-        if isinstance(entry, AIMessage) and entry.content.strip():
-            return entry.content.strip()
+def _extract_answer(result: Any) -> str:
+    """Extract the answer string from a chain result."""
+    if isinstance(result, str):
+        return result.strip() or "No answer generated."
+    if hasattr(result, "content"):
+        content = result.content
+        if isinstance(content, str) and content.strip():
+            return content.strip()
     return "No answer generated."
+
+
+def _build_context(
+    docs: list[Document],
+) -> str:
+    """Build a delimited context string for prompt injection."""
+    parts: list[str] = []
+    for i, doc in enumerate(docs, 1):
+        parts.append(
+            f'<document index="{i}">\n'
+            f"<source>{doc.metadata.get('source', 'unknown')}</source>\n"
+            f"<content>{doc.page_content}</content>\n"
+            f"</document>"
+        )
+    return "\n\n".join(parts)
 
 
 def _format_sources(

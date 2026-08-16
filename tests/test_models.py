@@ -27,7 +27,7 @@ def test_chat_request_too_long():
 def test_chat_request_none_message():
     """Missing message should raise validation error."""
     with pytest.raises(ValidationError):
-        ChatRequest(message=None)
+        ChatRequest(message=None)  # type: ignore[arg-type]  # intentional invalid input
 
 
 def test_source_doc():

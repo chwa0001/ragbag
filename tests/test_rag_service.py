@@ -2,17 +2,13 @@
 
 from unittest.mock import MagicMock, patch
 
-from langchain_core.messages import AIMessage
-
 from app.services.rag_service import answer_question
 
 
 def test_answer_question_success():
     """Answer should return structured response on success."""
     mock_chain = MagicMock()
-    mock_chain.invoke.return_value = {
-        "messages": [AIMessage(content="RAG combines retrieval and generation.")],
-    }
+    mock_chain.invoke.return_value = "RAG combines retrieval and generation."
 
     with (
         patch("app.services.rag_service.get_vector_store") as mock_vs,

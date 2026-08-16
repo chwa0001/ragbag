@@ -104,7 +104,11 @@ def search_vector_store(
     query: str,
     k: int = 4,
 ) -> list[Document]:
-    """Search the vector store for relevant documents."""
-    results = vector_store.similarity_search(query, k=k)
-    logger.info("Retrieved %d relevant documents for query", len(results))
-    return results
+    """Search the vector store for relevant documents, attaching similarity scores."""
+    results = vector_store.similarity_search_with_score(query, k=k)
+    docs: list[Document] = []
+    for doc, score in results:
+        doc.metadata = {**doc.metadata, "score": float(score)}
+        docs.append(doc)
+    logger.info("Retrieved %d relevant documents for query", len(docs))
+    return docs
