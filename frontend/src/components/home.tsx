@@ -9,6 +9,7 @@ import {
   Paper,
   Typography,
   Divider,
+  Tooltip,
 } from '@mui/material';
 
 interface Message {
@@ -21,14 +22,17 @@ interface Message {
    }>;
 }
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
+const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';
 
 export default function Chat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [uploadFileName, setUploadFileName] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -75,8 +79,61 @@ export default function Chat() {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
-     }
-   };
+      }
+    };
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files?.[0];
+    if (!selected) return;
+
+    const allowed = ['.pdf', '.md'];
+    const ext = '.' + selected.name.toLowerCase().split('.').pop();
+    if (!allowed.includes(ext)) {
+      setError('Only PDF and Markdown files are supported.');
+      e.target.value = '';
+      return;
+    }
+
+    setUploadFileName(selected.name);
+    setUploading(true);
+    setError(null);
+
+    const form = new FormData();
+    form.append('file', selected);
+
+    try {
+      const response = await fetch(`${API_BASE}/ingest`, {
+        method: 'POST',
+        body: form,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || 'Upload failed');
+      }
+
+      if (data.status === 'error') {
+        throw new Error(data.message || 'No documents were ingested.');
+      }
+
+      const info: Message = {
+        role: 'assistant',
+        content:
+          `Uploaded "${selected.name}" and ingested it into the knowledge base ` +
+          `(documents: ${data.documents_loaded}, chunks: ${data.chunks_created}).`,
+      };
+      setMessages((prev) => [...prev, info]);
+      setUploadFileName(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unknown error';
+      setError(msg);
+      setUploadFileName(null);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   const avatarStyle = {
     width: 32,
@@ -94,12 +151,45 @@ export default function Chat() {
 
   return (
     <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', bgcolor: '#f5f5f5' }}>
-       {/* Header */}
-       <Paper elevation={0} sx={{ px: 3, py: 2, marginBottom: 1 }}>
-         <Typography variant="h6" sx={{ fontWeight: 600 }}>
-          Scan2Plan Assistant
-         </Typography>
-       </Paper>
+        {/* Header */}
+        <Paper elevation={0} sx={{ px: 3, py: 2, marginBottom: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Typography variant="h6" sx={{ fontWeight: 600 }}>
+            Scan2Plan Assistant
+            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.md"
+              onChange={handleUpload}
+              style={{ display: 'none' }}
+              />
+              <Tooltip title="Upload a PDF or Markdown document to the knowledge base">
+                <span>
+                  <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  startIcon={
+                    uploading ? (
+                      <CircularProgress size={14} sx={{ color: '#fff' }} />
+                    ) : (
+                      <svg width={iconSize} height={iconSize} fill="#1976d2" viewBox="0 0 24 24">
+                        <path d="M19 13v6H5v-6H3v6c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-6h-2zM11 3.83l5.49 5.49c.78.78.2 2.05-.88 2.05H7.39c-1.08 0-1.65-1.27-.88-2.05L11 3.83z"/>
+                      </svg>
+                    )
+                  }
+                  sx={{ borderRadius: 3, color: 'text.primary' }}
+                  >
+                    {uploadFileName ? `Uploading ${uploadFileName}...` : 'Upload'}
+                  </Button>
+                </span>
+              </Tooltip>
+            </Box>
+          </Box>
+        </Paper>
 
        {/* Messages */}
        <Box

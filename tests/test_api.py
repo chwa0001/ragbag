@@ -150,3 +150,72 @@ def test_chat_rate_limit_exceeded():
             assert "detail" in last_resp.json()
     finally:
         settings.rate_limit_per_minute = original_limit
+
+
+@pytest.fixture
+def temp_data_dir(tmp_path):
+    """Point the app at a temporary data directory for file uploads."""
+    original = settings.data_directory
+    settings.data_directory = str(tmp_path)
+    yield tmp_path
+    settings.data_directory = original
+
+
+def test_ingest_success(api_key_header, temp_data_dir):
+    """POST /ingest with a valid markdown file should ingest and return success."""
+    with patch("app.api.routes.ingest_documents") as mock_fn:
+        mock_fn.return_value = {
+            "status": "success",
+            "documents_loaded": 1,
+            "chunks_created": 3,
+        }
+
+        resp = client.post(
+            "/api/v1/ingest",
+            files={"file": ("note.md", b"# Hello\n\nWorld", "text/markdown")},
+            headers=api_key_header,
+        )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "success"
+        assert data["documents_loaded"] == 1
+        assert data["chunks_created"] == 3
+        assert (temp_data_dir / "note.md").read_text() == "# Hello\n\nWorld"
+
+
+def test_ingest_rejects_unsupported_extension(api_key_header, temp_data_dir):
+    """POST /ingest with a non-PDF/Markdown file should return 400."""
+    resp = client.post(
+        "/api/v1/ingest",
+        files={"file": ("report.txt", b"plain text", "text/plain")},
+        headers=api_key_header,
+    )
+    assert resp.status_code == 400
+    assert "Only .pdf and .md" in resp.json()["detail"]
+
+
+def test_ingest_unauthorized_without_api_key(api_key_header, temp_data_dir):
+    """POST /ingest with a wrong API key should return 401."""
+    resp = client.post(
+        "/api/v1/ingest",
+        files={"file": ("note.md", b"# Hello", "text/markdown")},
+        headers={"X-API-Key": "wrong-key"},
+    )
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "Unauthorized"
+
+
+def test_ingest_sanitizes_filename(api_key_header, temp_data_dir):
+    """Path traversal in the filename should be stripped to a bare name."""
+    with patch("app.api.routes.ingest_documents") as mock_fn:
+        mock_fn.return_value = {"status": "success", "documents_loaded": 1, "chunks_created": 1}
+
+        resp = client.post(
+            "/api/v1/ingest",
+            files={"file": ("../evil.md", b"# x", "text/markdown")},
+            headers=api_key_header,
+        )
+        assert resp.status_code == 200
+        assert (temp_data_dir / "evil.md").exists()
+        assert not (temp_data_dir.parent / "evil.md").exists()

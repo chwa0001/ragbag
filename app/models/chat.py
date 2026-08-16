@@ -22,3 +22,12 @@ class ChatResponse(BaseModel):
 
     answer: str
     sources: list[SourceDoc] = Field(default_factory=list)
+
+
+class IngestResponse(BaseModel):
+    """Response from the document ingestion endpoint."""
+
+    status: str
+    documents_loaded: int = 0
+    chunks_created: int = 0
+    message: str = ""

@@ -1,14 +1,15 @@
 """FastAPI routes for the RAG chatbot API."""
 
 import logging
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
 
 from app.api.rate_limit import limiter
 from app.config import settings
-from app.models.chat import ChatRequest, ChatResponse, SourceDoc
-from app.services.rag_service import answer_question
+from app.models.chat import ChatRequest, ChatResponse, IngestResponse, SourceDoc
+from app.services.rag_service import answer_question, ingest_documents
 
 logger = logging.getLogger(__name__)
 
@@ -56,3 +57,48 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
     except Exception:
         logger.error("Error processing query", exc_info=True)
         raise HTTPException(status_code=500, detail="An internal error occurred.")
+
+
+@router.post(
+    "/ingest",
+    response_model=IngestResponse,
+    summary="Ingest an uploaded document (PDF or Markdown) into the knowledge base",
+    dependencies=[Depends(verify_api_key)],
+    tags=["ingest"],
+)
+@limiter.limit(lambda: f"{settings.rate_limit_per_minute}/minute")
+async def ingest(request: Request, file: UploadFile = File(...)) -> IngestResponse:
+    """Receive an uploaded document, store it in the data directory, and ingest it.
+
+    The file is validated for extension, its name is sanitized to block path
+    traversal, and it is written into the configured ``data_directory`` before
+    the existing ingestion pipeline runs over that directory.
+    """
+    allowed_extensions = {".pdf", ".md"}
+    filename = Path(file.filename or "").name
+    if not filename:
+        raise HTTPException(status_code=400, detail="Uploaded file has no name.")
+
+    if Path(filename).suffix.lower() not in allowed_extensions:
+        raise HTTPException(
+            status_code=400,
+            detail="Only .pdf and .md files are supported.",
+        )
+
+    data_dir = Path(settings.data_directory)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    destination = data_dir / filename
+    destination.write_bytes(await file.read())
+
+    try:
+        result: dict[str, Any] = ingest_documents(str(settings.data_directory))
+    except Exception:
+        logger.error("Error during ingestion", exc_info=True)
+        raise HTTPException(status_code=500, detail="An internal error occurred.")
+
+    return IngestResponse(
+        status=result["status"],
+        documents_loaded=int(result.get("documents_loaded", 0)),
+        chunks_created=int(result.get("chunks_created", 0)),
+        message=str(result.get("message", "")),
+    )

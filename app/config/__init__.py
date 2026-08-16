@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
+    # CORS — comma-separated list of allowed origins for the frontend dev server
+    cors_allow_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @property
+    def cors_origins(self) -> list[str]:
+        """Return the configured CORS origins as a list of trimmed strings."""
+        return [origin.strip() for origin in self.cors_allow_origins.split(",") if origin.strip()]
+
 
 # Singleton settings instance
 settings: Settings = Settings()

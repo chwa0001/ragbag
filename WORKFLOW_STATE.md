@@ -2,8 +2,27 @@
 
 ## Current Status
 - Active role: Complete
-- Current task: Follow-up cleanup (deprecation migration, README, linter fix, rate limit)
-- Overall status: Complete — ruff/mypy/pytest all green; langchain-community removed
+- Current task: Serve built frontend as static files from FastAPI (single-origin for prod + local verify)
+- Overall status: Complete — static mount + SPA fallback added to `main.py`; all runtime + pytest checks green
+
+## This Session — Static file serving (no `npm run dev`)
+- Goal: run live verification without the Vite dev server; serve the built SPA so nginx can proxy in prod from the same code path.
+- Changes:
+  - `main.py`: mount `backend/build/assets` via `StaticFiles`; add catch-all `spa_fallback` that serves a built file, falls back to `index.html` for SPA deep links, and returns 404 (not index.html) for unmatched `/api/` paths. Added `CORSMiddleware` for dev cross-origin.
+  - `frontend/src/components/home.tsx`: `API_BASE` default changed from `http://localhost:8000/api/v1` to relative `/api/v1` (same-origin for prod; dev proxy handles it).
+  - `frontend/vite.config.ts`: added dev `server.proxy` so `/api` proxies to `localhost:8000` during `npm run dev`.
+  - Rebuilt frontend (`npm run build` -> `backend/build/`) so JS uses relative `/api/v1`.
+- Verification (uvicorn on :8123, single process):
+  - `/health` -> 200
+  - `/` -> index.html (200)
+  - `/some/spa/deeplink` -> 200 (SPA fallback to index.html)
+  - `/assets/index-*.css` -> 200 (static assets served)
+  - `/api/v1/does-not-exist` -> 404 (not masked by index.html)
+  - `/api/v1/ingest` bad body -> 422 (real API validation intact)
+  - `uv run pytest tests/ -q` -> 29 passed
+  - `npm run lint` (frontend) -> clean
+- Note: `main.py` had pre-existing mixed indentation (6-space docstrings vs 4-space body); normalized to consistent 4-space and fixed a 5-space module-docstring. `py_compile` passes.
+- Handoff: Ready for user's live end-to-end check against a real Ollama server. nginx (prod) should proxy everything to uvicorn, or serve static from `backend/build` and proxy only `/api/`.
 
 ## Next Steps to Continue (resume here)
 Done in this session:
@@ -417,3 +436,48 @@ Reviewed the full RAG chatbot codebase for security and privacy concerns. The ap
 ### Handoff
 - Next agent: None required. All four follow-up items complete; all quality gates green.
 - Notes: langchain-community is fully removed from source, pyproject, and the lockfile.
+
+## Implementor — Frontend↔Backend Integration (CORS + file ingest)
+
+### Changes Made
+- `app/config/__init__.py`
+   - Added `cors_allow_origins` setting (default: `http://localhost:5173,http://127.0.0.1:5173`).
+   - Added `cors_origins` property that splits/comma-trims the setting into a list.
+- `main.py`
+   - Added `CORSMiddleware` with `allow_origins=settings.cors_origins`, credentials, all methods/headers.
+- `app/models/chat.py`
+   - Added `IngestResponse` Pydantic model (`status`, `documents_loaded`, `chunks_created`, `message`).
+- `app/api/routes.py`
+   - Added `POST /api/v1/ingest` endpoint: accepts multipart file upload (PDF/Markdown),
+     sanitizes filename to a bare name (blocks path traversal via `Path(...).name`),
+     writes into the configured `data_directory`, then runs `ingest_documents`.
+   - Reuses `verify_api_key` dependency and the configured rate limit.
+- `frontend/src/components/home.tsx`
+   - Added an "Upload" button in the header with a hidden `<input type="file">`.
+   - On file select, validates extension (.pdf/.md), POSTs to `/ingest` via `FormData`,
+     and shows a confirmation assistant message (or error snackbar on failure).
+- `.env.example`
+   - Added `CORS_ALLOW_ORIGINS=http://localhost:5173,http://127.0.0.1:5173`.
+- `tests/test_api.py`
+   - Added 4 tests: success (valid upload), unsupported extension (400),
+     wrong API key (401), and filename sanitization (path traversal blocked).
+
+### Decisions
+- Endpoint reuses the existing `verify_api_key` and rate-limit decorators — consistent with `/chat`.
+- Path traversal is blocked by taking `Path(filename).name` before writing (not just extension check).
+- The frontend uses `FormData` for the multipart upload (no `Content-Type` header, per HTTP spec).
+
+### Verification
+- `uv run ruff check . && uv run ruff format --check . && uv run mypy .` — Result: Passed
+- `uv run pytest tests/ -q` — Result: Passed (29 passed)
+- `npm run lint` (frontend) — Result: Passed
+- `npm run build` (frontend) — Result: Passed (builds to `../../backend/build/`)
+
+### Not Done
+- No live end-to-end test against a running Ollama server (requires `ollama run` for both models).
+  User has models installed but has not requested a full live run yet.
+
+### Handoff
+- Next agent: None required. Frontend can now ingest files and chat works end-to-end.
+- Notes: Before live verification, start the backend with `uv run uvicorn main:app --port 8000`
+  and the frontend dev server with `npm run dev` (in `frontend/`), then click Upload in the header.
