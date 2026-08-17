@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Box,
   TextField,
@@ -10,6 +10,7 @@ import {
   Typography,
   Divider,
   Tooltip,
+  Drawer,
 } from '@mui/material';
 
 interface Message {
@@ -31,12 +32,43 @@ export default function Chat() {
   const [error, setError] = useState<string | null>(null);
   const [uploadFileName, setUploadFileName] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [kbOpen, setKbOpen] = useState(false);
+  const [kbLoading, setKbLoading] = useState(false);
+  const [kbError, setKbError] = useState<string | null>(null);
+  const [kb, setKb] = useState<{
+    totalChunks: number;
+    sourceCount: number;
+    sources: Array<{ source: string; chunks: number }>;
+  }>({ totalChunks: 0, sourceCount: 0, sources: [] });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-   }, [messages]);
+  }, [messages]);
+
+  const fetchKb = useCallback(async () => {
+    setKbLoading(true);
+    setKbError(null);
+    try {
+      const response = await fetch(`${API_BASE}/knowledge-base`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Failed to load the knowledge base.');
+      setKb({
+        totalChunks: data.total_chunks ?? 0,
+        sourceCount: data.source_count ?? 0,
+        sources: Array.isArray(data.sources) ? data.sources : [],
+      });
+    } catch (err) {
+      setKbError(err instanceof Error ? err.message : 'Unknown error');
+    } finally {
+      setKbLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (kbOpen) void fetchKb();
+  }, [kbOpen, fetchKb]);
 
   const sendMessage = async () => {
     if (!input.trim() || loading) return;
@@ -125,6 +157,8 @@ export default function Chat() {
       };
       setMessages((prev) => [...prev, info]);
       setUploadFileName(null);
+      void fetchKb();
+      setKbOpen(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
       setError(msg);
@@ -171,7 +205,7 @@ export default function Chat() {
                   variant="outlined"
                   size="small"
                   disabled={uploading}
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => setKbOpen(true)}
                   startIcon={
                     uploading ? (
                       <CircularProgress size={14} sx={{ color: '#fff' }} />
@@ -327,8 +361,71 @@ export default function Chat() {
          </Box>
        </Paper>
 
-       {/* Error Snackbar */}
-       <Snackbar open={!!error} autoHideDuration={5000} onClose={() => setError(null)}>
+        {/* Knowledge Base drawer */}
+        <Drawer
+        anchor="right"
+        open={kbOpen}
+        onClose={() => setKbOpen(false)}
+        PaperProps={{ sx: { width: 360, p: 2.5 } }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
+            <Typography variant="h6" fontWeight={600}>
+              Knowledge Base
+            </Typography>
+            <Button
+            size="small"
+            startIcon={<CircularProgress size={14} sx={{ color: '#1976d2' }} />}
+            onClick={() => fileInputRef.current?.click()}
+            sx={{ color: '#1976d2' }}
+            >
+              Add document
+            </Button>
+          </Box>
+          {kbLoading ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+              <CircularProgress size={28} />
+            </Box>
+          ) : kbError ? (
+            <Alert severity="error" sx={{ borderRadius: 2 }}>
+              {kbError}
+            </Alert>
+          ) : kb.sources.length === 0 ? (
+            <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>
+              No documents yet. Click “Add document” to ingest a PDF or Markdown file.
+            </Typography>
+          ) : (
+            <>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+                {kb.sourceCount} source(s) · {kb.totalChunks} chunk(s)
+              </Typography>
+              <Divider sx={{ mb: 1 }} />
+              <Box sx={{ maxHeight: '60vh', overflow: 'auto' }}>
+                {kb.sources.map((src) => (
+                  <Box
+                  key={src.source}
+                  sx={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    gap: 2,
+                    py: 1,
+                    borderBottom: '1px solid',
+                    borderColor: 'divider',
+                    }}
+                  >
+                    <Typography variant="body2" noWrap>
+                      {src.source}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
+                      {src.chunks} chunk(s)
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+            </>
+          )}
+        </Drawer>
+        {/* Error Snackbar */}
+        <Snackbar open={!!error} autoHideDuration={5000} onClose={() => setError(null)}>
          <Alert severity="error" onClose={() => setError(null)}>
            {error}
          </Alert>

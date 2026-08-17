@@ -1,9 +1,9 @@
 # Workflow State
 
 ## Current Status
-- Active role: Complete
-- Current task: Idempotent single-file ingest + knowledge-base inspection (route/model/CLI/tests)
-- Overall status: Complete — all quality gates green (ruff, mypy, pytest 32 passed, frontend lint + build)
+- Active role: Implementor
+- Current task: Frontend — repurpose the header Upload button to open a Knowledge-Base panel (list from GET /knowledge-base + in-panel file upload)
+- Overall status: In progress — backend done & all gates green; frontend KB panel pending
 
 ## This Session — Static file serving (no `npm run dev`)
 - Goal: run live verification without the Vite dev server; serve the built SPA so nginx can proxy in prod from the same code path.
@@ -519,3 +519,57 @@ Reviewed the full RAG chatbot codebase for security and privacy concerns. The ap
 ### Handoff
 - Next agent: None required. All quality gates green.
 - Notes: No live end-to-end run against a real Ollama server (requires `ollama run` for both models).
+
+## Implementor — Knowledge-Base Panel (frontend)
+
+### Goal
+Leverage the existing header "Upload" button so that, before any file is picked, it opens a side panel (MUI Drawer) titled "Knowledge Base" that displays the contents from `GET /api/v1/knowledge-base` and lets the user add a document from within the panel.
+
+### Plan
+1. Change the header Upload button so its click opens a right-anchored Drawer instead of invoking the file dialog.
+   Verify: lint + build pass; button opens the panel.
+2. In the Drawer, fetch `GET /knowledge-base` on open and render: total chunks, source count, and a per-source list (file name + chunk count). Handle loading / error / empty states.
+   Verify: panel shows sources; the three states render without crashing.
+3. Add an in-panel "Add document" control that triggers the existing hidden file input (`fileInputRef`) and reuses `handleUpload`; auto-refresh the KB list after a successful upload so the new file appears.
+   Verify: uploading from the panel shows the new source after refresh.
+4. Run `npm run lint && npm run build`.
+   Verify: both pass; build still emits to `../../backend/build/`.
+
+### Assumptions
+- "before dragging any file" = the panel opens on the button click, before any file is selected; no new drag-and-drop is added (keeps the change surgical).
+- No `X-API-Key` header is sent, matching the rest of the frontend (dev assumes `RAG_API_KEY` is empty).
+- Purge stays CLI-only (`scripts/inspect.py`); not exposed in the UI in this pass.
+- Only `frontend/src/components/home.tsx` is changed.
+
+### Open Questions
+- None blocking. Possible follow-up: expose per-source purge from the UI.
+
+### Status
+- Complete.
+
+### Changes Made
+- `frontend/src/components/home.tsx`
+   - Added `Drawer` to the MUI imports and `useCallback` to the React imports.
+   - Added KB state: `kbOpen`, `kbLoading`, `kbError`, and `kb` (`{totalChunks, sourceCount, sources[]}`).
+   - Added `fetchKb()` (useCallback) that calls `GET ${API_BASE}/knowledge-base` and maps the snake_case response (`total_chunks`, `source_count`, `sources`) to the local shape; a `useEffect` auto-fetches whenever the drawer opens.
+   - Repurposed the header Upload button: `onClick` now `setKbOpen(true)` (opens the panel) instead of opening the file dialog.
+   - Added a right-anchored `Drawer` ("Knowledge Base") with a "Add document" button (reuses `fileInputRef`), a loading spinner, an error Alert, an empty-state hint, and a per-source list (file name + chunk count) under a total-chunks/source-count header.
+   - `handleUpload` now calls `fetchKb()` and closes the panel after a successful upload, so the new file appears immediately.
+
+### Decisions
+- Reuse the existing hidden file input for the in-panel upload (no new file logic); keep the change surgical (single file touched).
+- "Before dragging any file" interpreted as: the panel opens on button click before any file is picked; no new drag-and-drop was added.
+- No `X-API-Key` header sent (matches the rest of the frontend; dev assumes `RAG_API_KEY` empty).
+- Purge stays CLI-only (`scripts/inspect.py`); not surfaced in the UI this pass.
+
+### Commands Run
+- `npm run lint` (frontend) — Result: Passed (clean)
+- `npm run build` (frontend) — Result: Passed (tsc -b type-check + vite build; built to `../../backend/build/`)
+
+### Not Done
+- No in-browser visual verification (would require a running backend); relied on lint + tsc type-check + build.
+- No live `GET /knowledge-base` run (ChromaDB may be empty; purely additive, backend already tested).
+
+### Handoff
+- Next agent: None required.
+- Notes: Frontend now shows a Knowledge-Base panel from the header button; backend endpoints already existed and are tested.
