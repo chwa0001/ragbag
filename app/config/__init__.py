@@ -5,6 +5,11 @@ import logging
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _split(value: str) -> list[str]:
+    """Split a comma-separated string into a list of trimmed, non-empty items."""
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 class Settings(BaseSettings):
     """Configuration for the RAG chatbot."""
 
@@ -38,6 +43,38 @@ class Settings(BaseSettings):
 
     # CORS — comma-separated list of allowed origins for the frontend dev server
     cors_allow_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    # Guardrails (Guardrails-AI rule-based validators, no model download required)
+    guardrails_enabled: bool = True
+    # Comma-separated scanner names. Only no-model scanners are wired in:
+    # input: BanSubstrings, TokenLimit, InvisibleText, Regex
+    # output: BanSubstrings, Regex
+    guardrail_input_scanners: str = "BanSubstrings,TokenLimit,InvisibleText"
+    guardrail_output_scanners: str = "BanSubstrings,Regex"
+    guardrail_input_banned_substrings: str = ""
+    guardrail_input_blocked_patterns: str = ""
+    guardrail_output_banned_substrings: str = "secret,password"
+    guardrail_output_blocked_patterns: str = ""
+    guardrail_input_max_tokens: int = 8192
+    guardrail_blocked_message: str = (
+        "I'm sorry, I can't help with that. Please rephrase your request."
+    )
+
+    @property
+    def input_banned_substrings(self) -> list[str]:
+        return _split(self.guardrail_input_banned_substrings)
+
+    @property
+    def input_blocked_patterns(self) -> list[str]:
+        return _split(self.guardrail_input_blocked_patterns)
+
+    @property
+    def output_banned_substrings(self) -> list[str]:
+        return _split(self.guardrail_output_banned_substrings)
+
+    @property
+    def output_blocked_patterns(self) -> list[str]:
+        return _split(self.guardrail_output_blocked_patterns)
 
     @property
     def cors_origins(self) -> list[str]:

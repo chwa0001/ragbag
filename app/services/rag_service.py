@@ -16,6 +16,7 @@ from app.rag.pipeline import (
     persist_vector_store,
     search_vector_store,
 )
+from app.services.guardrail_service import check_input, check_output
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,11 @@ def answer_question(
 
     Returns a dict with 'answer' and 'sources'.
     """
+    input_guard = check_input(query)
+    if not input_guard.allowed:
+        logger.warning("Input blocked by guardrail for query: %s", query[:80])
+        return {"answer": input_guard.message, "sources": []}
+
     try:
         vector_store = get_vector_store()
     except FileNotFoundError:
@@ -99,9 +105,15 @@ def answer_question(
     # Generate response using the RAG chain with the retrieved context injected
     chat_chain = create_chat_chain()
     result = chat_chain.invoke({"input": query, "context": context})
+    answer = _extract_answer(result)
+
+    output_guard = check_output(query, answer)
+    if not output_guard.allowed:
+        logger.warning("Output blocked by guardrail for query: %s", query[:80])
+        return {"answer": output_guard.message, "sources": []}
 
     return {
-        "answer": _extract_answer(result),
+        "answer": answer,
         "sources": sources,
     }
 

@@ -13,6 +13,7 @@ used.
 - Retrieve-then-generate RAG pipeline with **source citations and similarity scores**
 - FastAPI backend with a `POST /chat` endpoint
 - Optional `X-API-Key` authentication and per-minute rate limiting
+- **Input/output guardrails** (Guardrails-AI rule-based validators, no model download)
 - React + TypeScript + MUI frontend with a chat interface
 
 ## Requirements
@@ -121,6 +122,31 @@ curl -X POST http://localhost:8000/api/v1/chat \
      '{"message": "What is RAG?"}'
 ```
 
+## Guardrails
+
+Input and output guardrails are powered by [Guardrails-AI](https://github.com/guardrails-ai/guardrails)
+(`guardrails-ai`, with the `guardrails-ai-contains-string`, `guardrails-ai-valid-length`, and
+`guardrails-ai-regex-match` validators). Only **rule-based, no-model** validators are wired in, so
+no extra model download is required.
+
+- **Input** (checked before retrieval): `BanSubstrings` (ContainsString), `TokenLimit` (ValidLength),
+`InvisibleText` (RegexMatch over a hidden-character pattern), `Regex` (RegexMatch)
+- **Output** (checked after generation, before the response is returned): `BanSubstrings`, `Regex`
+
+> Note: `TokenLimit` is enforced on a **character** count via `ValidLength`, not a token count.
+
+To enable or disable:
+
+```bash
+# disable in .env
+GUARDRAILS_ENABLED=false
+```
+
+Configure which scanners run and their rules via the `GUARDRAIL_*` variables in `.env`
+(see [Environment Variables](#environment-variables)). When a scanner blocks input or output,
+the `/chat` endpoint returns a safe fallback message (`GUARDRAIL_BLOCKED_MESSAGE`) instead of
+the original text.
+
 ## Frontend
 
 The frontend lives in `frontend/` and is a React 19 + Vite + MUI application.
@@ -166,8 +192,17 @@ All variables are read from `.env` (see `.env.example` for the template).
 | `HOST`                  | `0.0.0.0`               | API bind host                                |
 | `PORT`                  | `8000`                   | API bind port                                |
 | `RAG_API_KEY`           | _(empty, auth disabled)_ | If set, the `X-API-Key` header is required    |
-| `RATE_LIMIT_PER_MINUTE` | `60`                     | Max `/chat` requests per minute per client   |
-| `LOG_LEVEL`             | `INFO`                   | Logging level                                |
+| `RATE_LIMIT_PER_MINUTE` | `60`                      | Max `/chat` requests per minute per client    |
+| `LOG_LEVEL`              | `INFO`                    | Logging level                                 |
+| `GUARDRAILS_ENABLED`     | `true`                     | Enable/disable guardrail scanning on `/chat`   |
+| `GUARDRAIL_INPUT_SCANNERS` | `BanSubstrings,TokenLimit,InvisibleText` | Comma-separated input scanners |
+| `GUARDRAIL_OUTPUT_SCANNERS` | `BanSubstrings,Regex`      | Comma-separated output scanners              |
+| `GUARDRAIL_INPUT_BANNED_SUBSTRINGS` | _(empty)_         | Comma-separated substrings blocked in input   |
+| `GUARDRAIL_OUTPUT_BANNED_SUBSTRINGS` | `secret,password`   | Comma-separated substrings blocked in output  |
+| `GUARDRAIL_INPUT_BLOCKED_PATTERNS` | _(empty)_        | Comma-separated regex patterns blocked in input |
+| `GUARDRAIL_OUTPUT_BLOCKED_PATTERNS` | _(empty)_        | Comma-separated regex patterns blocked in output |
+| `GUARDRAIL_INPUT_MAX_TOKENS` | `8192`                 | Max input length (characters) for the `TokenLimit` validator |
+| `GUARDRAIL_BLOCKED_MESSAGE` | _(default)_       | Message returned when a guardrail blocks I/O   |
 
 ## Project Structure
 

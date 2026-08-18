@@ -9,3 +9,4 @@ wheels/
 chroma_db/
 data/
 .env
+.firecrawl/

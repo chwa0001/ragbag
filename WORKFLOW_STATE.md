@@ -1,9 +1,33 @@
 # Workflow State
 
 ## Current Status
-- Active role: Implementor
-- Current task: Frontend — repurpose the header Upload button to open a Knowledge-Base panel (list from GET /knowledge-base + in-panel file upload)
-- Overall status: In progress — backend done & all gates green; frontend KB panel pending
+- Active role: Linter
+- Current task: Verify the llm-guard → guardrails-ai migration and record it in the workflow file
+- Overall status: Complete — all quality gates green; 40 tests pass; runtime smoke test passes
+
+## This Session — Verify llm-guard → guardrails-ai migration
+- Goal: confirm the previous migration (which only updated `AGENTS.md`) is actually correct in code, config, deps, tests, env, and docs; then record it here.
+- Verification performed:
+    - Grep for `llm.guard` / `LLM Guard` across project source (`.py`, `.md`, `.toml`, `.env*`): no real references remain (only `.firecrawl/` research cache and unrelated `.venv/litellm` third-party code).
+    - `app/services/guardrail_service.py` uses `guardrails_ai.{contains_string,regex_match,valid_length}` + `guardrails.validator_base` — confirmed.
+    - `app/config/__init__.py`, `.env.example`, `README.md`, `pyproject.toml`, `uv.lock` all reference guardrails-ai and the matching `GUARDRAIL_*` env vars — confirmed in sync.
+    - `app/services/rag_service.py` still wires `check_input`/`check_output` into the chat flow — confirmed.
+- Fixes found and applied during verification:
+    - `app/services/guardrail_service.py` — ruff `I001` import-format error: type-ignore comments had 3-space padding; reduced to single space (ruff canonical form).
+    - `app/config/__init__.py:47` — stale comment said "LLM Guard rule-based scanners"; corrected to "Guardrails-AI rule-based validators".
+    - `ruff format` reformatted `app/config/__init__.py` (the comment line was over-indented by one space).
+- Commands Run (all from repo root, dev group synced via `uv sync --extra dev`):
+    - `uv run ruff check .` — Result: Passed (All checks passed!)
+    - `uv run ruff format --check .` — Result: Passed (28 files already formatted)
+    - `uv run mypy .` — Result: Passed (no issues in 17 source files)
+    - `uv run pytest tests/ -q` — Result: Passed (40 passed, 5 pre-existing warnings)
+    - `uv run python -c "..."` runtime smoke test — Result: Passed (real guardrails-ai validators load; output "secret is 42" blocked by BanSubstrings; input "hello world" allowed)
+- Decision: migration is correct and complete; no further code changes needed. The earlier migration had updated `AGENTS.md` and the code/config/deps/tests but had NOT recorded anything in this workflow file — this section closes that gap.
+- Not Done:
+    - No live end-to-end `/chat` run against a real Ollama server (requires `ollama run` for both models; unchanged from prior sessions).
+- Handoff:
+    - Next agent: None required. Migration verified, all gates green.
+    - Notes: If re-syncing the env in a fresh shell, use `uv sync --extra dev` so ruff/mypy are available; plain `uv sync` does not install the `dev` group.
 
 ## This Session — Static file serving (no `npm run dev`)
 - Goal: run live verification without the Vite dev server; serve the built SPA so nginx can proxy in prod from the same code path.

@@ -244,6 +244,25 @@ When state needs to be shared across components:
 
 ---
 
+## Guardrails
+
+Input/output guardrails are powered by **Guardrails-AI** (`guardrails-ai`, PyPI
+`guardrails-ai>=0.11.0`) together with its no-model, rule-based validators:
+
+- `guardrails-ai-contains-string` — substring blocking (`BanSubstrings`)
+- `guardrails-ai-valid-length` — max length in characters (`TokenLimit`)
+- `guardrails-ai-regex-match` — regex pattern blocking (`Regex`) and invisible/hidden text (`InvisibleText`)
+
+Keep guardrails **rule-based and model-free** — do not introduce validators that require
+downloading an ML model (e.g. toxicity/BERT/LLM-based validators). The public interface is
+stable: `check_input(text)` and `check_output(prompt, output)` in
+`app/services/guardrail_service.py` return a `GuardResult(allowed, message)`; do not change that
+contract. Configured scanner names (`BanSubstrings`, `TokenLimit`, `InvisibleText`, `Regex`) and
+their `GUARDRAIL_*` env vars must stay in sync with `app/config/__init__.py`, `.env.example`,
+`README.md`, and the tests in `tests/test_guardrail_service.py`.
+
+---
+
 ## Code Quality Standards
 
 Always:
