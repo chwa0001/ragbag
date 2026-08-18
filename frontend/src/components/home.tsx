@@ -10,6 +10,8 @@ import {
   Typography,
   Tooltip,
 } from '@mui/material';
+import SmartToyIcon from '@mui/icons-material/SmartToy';
+import SendIcon from '@mui/icons-material/Send';
 import MessageBubble from './MessageBubble';
 import KnowledgeBasePanel from './KnowledgeBasePanel';
 import { useChat } from '../hooks/useChat';
@@ -24,12 +26,12 @@ export default function Chat() {
     width: 32,
     height: 32,
     borderRadius: '50%',
-    backgroundColor: '#e3f2fd',
+    backgroundColor: '#2a2f3a',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
-    } as const;
+      } as const;
 
   const {
     messages,
@@ -65,11 +67,11 @@ export default function Chat() {
     };
 
   return (
-     <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', bgcolor: '#f5f5f5' }}>
+      <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
         <Paper elevation={0} sx={{ px: 3, py: 2, marginBottom: 1 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <Typography variant="h6" sx={{ fontWeight: 600 }}>
-              Scan2Plan Assistant
+              My Assistant
             </Typography>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <Tooltip title="Upload a PDF or Markdown document to the knowledge base">
@@ -83,9 +85,7 @@ export default function Chat() {
                      kb.uploading ? (
                        <CircularProgress size={14} sx={{ color: '#fff' }} />
                      ) : (
-                       <svg width={18} height={18} fill="#1976d2" viewBox="0 0 24 24">
-                         <path d="M19 13v6H5v-6H3v6c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-6h-2zM11 3.83l5.49 5.49c.78.78.2 2.05-.88 2.05H7.39c-1.08 0-1.65-1.27-.88-2.05L11 3.83z" />
-                       </svg>
+                       <SendIcon/>
                      )
                    }
                    sx={{ borderRadius: 3, color: 'text.primary' }}
@@ -113,11 +113,9 @@ export default function Chat() {
             <Box sx={{ display: 'flex', justifyContent: 'flex-start', mb: 2 }}>
                 <Box sx={{ display: 'flex', alignItems: 'flex-start', maxWidth: '80%' }}>
                   <div style={robotAvatarBg}>
-                    <svg width={18} height={18} viewBox="0 0 24 24" fill="#1976d2">
-                    <path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h3a4 4 0 0 1 4 4v2a2 2 0 0 1-2 2h-1v2h2a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2h2v-2H8a2 2 0 0 1-2-2v-2a4 4 0 0 1 4-4h3V5.73A2 2 0 0 1 12 2zm-4 10a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm8 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2z" />
-                  </svg>
+                  <SmartToyIcon/>
                 </div>
-                <Paper elevation={0} sx={{ p: 2, borderRadius: 2, bgcolor: '#fff' }}>
+                  <Paper elevation={0} sx={{ p: 2, borderRadius: 2, bgcolor: '#2a2f3a' }}>
                   <CircularProgress size={20} />
                 </Paper>
               </Box>
@@ -143,7 +141,7 @@ export default function Chat() {
                }
              }}
              disabled={loading || kb.uploading}
-             sx={{ '& .MuiInputBase-root': { borderRadius: 3, bgcolor: '#fff' } }}
+              sx={{ '& .MuiInputBase-root': { borderRadius: 3, bgcolor: 'background.paper', color: 'text.primary' } }}
             />
             <Button
              variant="contained"

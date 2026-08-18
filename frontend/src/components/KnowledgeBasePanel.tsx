@@ -36,10 +36,10 @@ export default function KnowledgeBasePanel({
    };
 
   return (
-    <Drawer anchor="right" open={open} onClose={onClose} PaperProps={{ sx: { width: 360, p: 2.5 } }}>
+    <Drawer anchor="right"  open={open}  onClose={onClose}  slotProps={{ paper: { sx: { width: 360, p: 2.5}}}}>
        <input ref={fileInputRef} type="file" accept=".pdf,.md" onChange={handleFile} style={{ display: 'none' }} />
        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
-         <Typography variant="h6" fontWeight={600}>
+         <Typography variant="h6" sx={{ fontWeight: 600 }}>
            Knowledge Base
          </Typography>
          <Button

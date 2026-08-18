@@ -3,9 +3,9 @@
   line-height: 1.5;
   font-weight: 400;
 
-  color-scheme: light;
-  color: rgba(0, 0, 0, 0.87);
-  background-color: #f5f5f5;
+  color-scheme: dark;
+  color: #f5f5f5;
+  background-color: #12151c;
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -19,9 +19,9 @@ body {
   min-height: 100vh;
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    color: #213547;
-    background-color: #f5f5f5;
+@media (prefers-color-scheme: dark) {
+   :root {
+    color: #f5f5f5;
+    background-color: #12151c;
+   }
   }
-}
