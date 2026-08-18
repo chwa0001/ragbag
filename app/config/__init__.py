@@ -46,9 +46,10 @@ class Settings(BaseSettings):
 
     # Guardrails (Guardrails-AI rule-based validators, no model download required)
     guardrails_enabled: bool = True
-    # Comma-separated scanner names. Only no-model scanners are wired in:
+    # Comma-separated scanner names. No-model blocking scanners:
     # input: BanSubstrings, TokenLimit, InvisibleText, Regex
     # output: BanSubstrings, Regex
+    # Add "PII" / "DetectPII" to enable Presidio PII masking (mask, not block).
     guardrail_input_scanners: str = "BanSubstrings,TokenLimit,InvisibleText"
     guardrail_output_scanners: str = "BanSubstrings,Regex"
     guardrail_input_banned_substrings: str = ""
@@ -57,8 +58,13 @@ class Settings(BaseSettings):
     guardrail_output_blocked_patterns: str = ""
     guardrail_input_max_tokens: int = 8192
     guardrail_blocked_message: str = (
-        "I'm sorry, I can't help with that. Please rephrase your request."
+         "I'm sorry, I can't help with that. Please rephrase your request."
     )
+    # PII masking (Presidio). Comma-separated PII entity types; empty falls back
+    # to the default set in guardrail_service.
+    guardrail_pii_entities: str = ""
+    guardrail_pii_language: str = "en"
+    guardrail_pii_score_threshold: float = 0.5
 
     @property
     def input_banned_substrings(self) -> list[str]:

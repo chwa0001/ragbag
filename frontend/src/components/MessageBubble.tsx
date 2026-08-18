@@ -62,13 +62,13 @@ export default function MessageBubble({ message }: { message: Message }) {
             <>
               <Divider sx={{ my: 1, opacity: isAssistant ? 0.1 : 0.2 }} />
               {message.sources!.map((src, j) => (
-                <Typography
-                  key={j}
-                  variant="caption"
-                  sx={{ display: 'block', opacity: 0.7, wordBreak: 'break-word' }}
-                >
-                  — {src.source} (score: {src.score.toFixed(2)})
-                </Typography>
+                  <Typography
+                   key={j}
+                   variant="caption"
+                   sx={{ display: 'block', opacity: 0.7, wordBreak: 'break-word' }}
+                  >
+                    — {src.source}{src.page != null ? ` (p.${src.page})` : ''} (score: {src.score.toFixed(2)})
+                  </Typography>
               ))}
             </>
           )}

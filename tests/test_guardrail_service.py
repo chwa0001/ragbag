@@ -2,6 +2,10 @@
 
 from unittest.mock import patch
 
+import pytest
+
+import app.config as config
+import app.services.guardrail_service as guardrail_service
 from app.services.guardrail_service import check_input, check_output
 
 
@@ -53,3 +57,100 @@ def test_check_output_disabled_bypasses_scanners():
         result = check_output("q", "secret in output")
         assert result.allowed
         assert result.message == "secret in output"
+
+
+@pytest.fixture
+def reset_guardrail_state():
+    """Reset cached scanners and Presidio engines so PII tests are isolated."""
+    saved = {
+        "input_scanners": guardrail_service._input_scanners,
+        "output_scanners": guardrail_service._output_scanners,
+        "pii_analyzer": guardrail_service._pii_analyzer,
+        "pii_anonymizer": guardrail_service._pii_anonymizer,
+        "guardrails_enabled": config.settings.guardrails_enabled,
+        "input_scanners_setting": config.settings.guardrail_input_scanners,
+        "output_scanners_setting": config.settings.guardrail_output_scanners,
+    }
+    yield
+    guardrail_service._input_scanners = saved["input_scanners"]
+    guardrail_service._output_scanners = saved["output_scanners"]
+    guardrail_service._pii_analyzer = saved["pii_analyzer"]
+    guardrail_service._pii_anonymizer = saved["pii_anonymizer"]
+    config.settings.guardrails_enabled = saved["guardrails_enabled"]
+    config.settings.guardrail_input_scanners = saved["input_scanners_setting"]
+    config.settings.guardrail_output_scanners = saved["output_scanners_setting"]
+
+
+def test_pii_enabled_detects_marker(reset_guardrail_state):
+    assert guardrail_service._pii_enabled("PII")
+    assert guardrail_service._pii_enabled("DetectPII")
+    assert guardrail_service._pii_enabled("BanSubstrings,PII,Regex")
+    assert not guardrail_service._pii_enabled("BanSubstrings,Regex")
+
+
+def test_check_input_masks_email(reset_guardrail_state):
+    with (
+        patch("app.config.settings.guardrails_enabled", True),
+        patch("app.config.settings.guardrail_input_scanners", "PII"),
+        patch("app.services.guardrail_service._input_scanners", None),
+    ):
+        result = check_input("Reach me at john.doe@example.com with questions.")
+    assert result.allowed
+    assert "john.doe@example.com" not in result.message
+    assert "<EMAIL_ADDRESS>" in result.message
+
+
+def test_check_input_masks_phone_number(reset_guardrail_state):
+    with (
+        patch("app.config.settings.guardrails_enabled", True),
+        patch("app.config.settings.guardrail_input_scanners", "PII"),
+        patch("app.services.guardrail_service._input_scanners", None),
+    ):
+        result = check_input("My phone number is +65-9123-4567 please.")
+    assert result.allowed
+    assert "+65-9123-4567" not in result.message
+    assert "<PHONE_NUMBER>" in result.message
+
+
+def test_check_input_masks_ip_address(reset_guardrail_state):
+    with (
+        patch("app.config.settings.guardrails_enabled", True),
+        patch("app.config.settings.guardrail_input_scanners", "PII"),
+        patch("app.services.guardrail_service._input_scanners", None),
+    ):
+        result = check_input("Connect to 192.168.1.10 for the service.")
+    assert result.allowed
+    assert "192.168.1.10" not in result.message
+    assert "<IP_ADDRESS>" in result.message
+
+
+def test_check_input_pii_without_pii_scanner_leaves_text_intact(
+    reset_guardrail_state,
+):
+    with (
+        patch("app.config.settings.guardrails_enabled", True),
+        patch("app.config.settings.guardrail_input_scanners", "BanSubstrings"),
+        patch("app.services.guardrail_service._input_scanners", None),
+    ):
+        result = check_input("My email is john.doe@example.com, thanks.")
+    assert result.allowed
+    assert "john.doe@example.com" in result.message
+
+
+def test_check_output_masks_email(reset_guardrail_state):
+    with (
+        patch("app.config.settings.guardrails_enabled", True),
+        patch("app.config.settings.guardrail_output_scanners", "PII"),
+        patch("app.services.guardrail_service._output_scanners", None),
+    ):
+        result = check_output("what is my email", "Your email is john.doe@example.com.")
+    assert result.allowed
+    assert "john.doe@example.com" not in result.message
+    assert "<EMAIL_ADDRESS>" in result.message
+
+
+def test_check_input_disabled_skips_pii_masking(reset_guardrail_state):
+    with patch("app.config.settings.guardrails_enabled", False):
+        result = check_input("My email is john.doe@example.com.")
+    assert result.allowed
+    assert "john.doe@example.com" in result.message

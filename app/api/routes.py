@@ -59,7 +59,8 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
                 content=src["content"],
                 source=src["source"],
                 score=src["score"],
-            )
+                page=src.get("page"),
+             )
             for src in result.get("sources", [])
         ]
         return ChatResponse(

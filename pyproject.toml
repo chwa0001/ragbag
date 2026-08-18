@@ -24,6 +24,7 @@ dependencies = [
       "guardrails-ai-regex-match>=0.1.0",
       "guardrails-ai-contains-string>=0.1.0",
       "guardrails-ai-valid-length>=0.1.0",
+      "guardrails-ai-detect-pii>=0.0.6",
 ]
 
 [project.optional-dependencies]

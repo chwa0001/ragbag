@@ -70,6 +70,10 @@ def answer_question(
         logger.warning("Input blocked by guardrail for query: %s", query[:80])
         return {"answer": input_guard.message, "sources": []}
 
+    # check_input may return a PII-masked copy of the query; use that for
+    # retrieval and generation so PII does not leak downstream.
+    query = input_guard.message
+
     try:
         vector_store = get_vector_store()
     except FileNotFoundError:
@@ -112,10 +116,11 @@ def answer_question(
         logger.warning("Output blocked by guardrail for query: %s", query[:80])
         return {"answer": output_guard.message, "sources": []}
 
+     # check_output may return a PII-masked copy of the answer; use that.
     return {
-        "answer": answer,
-        "sources": sources,
-    }
+         "answer": output_guard.message,
+         "sources": sources,
+     }
 
 
 def _extract_answer(result: Any) -> str:
@@ -151,10 +156,11 @@ def _format_sources(
         source_name = doc.metadata.get("source", "unknown")
         content = doc.page_content[:500]
         sources.append(
-            {
-                "content": content,
-                "source": source_name,
-                "score": float(doc.metadata.get("score", 0.0)),
-            }
-        )
+              {
+                  "content": content,
+                  "source": source_name,
+                  "score": float(doc.metadata.get("score", 0.0)),
+                  "page": doc.metadata.get("page"),
+              }
+          )
     return sources

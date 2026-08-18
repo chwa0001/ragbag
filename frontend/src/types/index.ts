@@ -2,6 +2,7 @@ export interface SourceDoc {
   content: string;
   source: string;
   score: number;
+  page?: number;
 }
 
 export interface Message {

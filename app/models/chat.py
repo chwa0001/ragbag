@@ -15,6 +15,7 @@ class SourceDoc(BaseModel):
     content: str
     source: str
     score: float
+    page: int | None = None
 
 
 class ChatResponse(BaseModel):

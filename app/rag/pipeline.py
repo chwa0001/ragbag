@@ -18,6 +18,7 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 _DEFAULT_COLLECTION_NAME = "langchain"
+_COSINE_CONFIG = {"hnsw": {"space": "cosine"}}
 
 
 def _get_embedding_model() -> OllamaEmbeddings:
@@ -111,6 +112,7 @@ def persist_vector_store(
         documents=chunks,
         embedding=embeddings,
         persist_directory=persist_dir,
+        collection_configuration=_COSINE_CONFIG,
     )
     logger.info("Persisted vector store to %s", persist_dir)
     return vector_store
@@ -124,6 +126,7 @@ def get_vector_store(
     vector_store = Chroma(
         persist_directory=persist_dir,
         embedding_function=embeddings,
+        collection_configuration=_COSINE_CONFIG,
     )
     logger.info("Loaded existing vector store from %s", persist_dir)
     return vector_store
@@ -135,7 +138,7 @@ def search_vector_store(
     k: int = 4,
 ) -> list[Document]:
     """Search the vector store for relevant documents, attaching similarity scores."""
-    results = vector_store.similarity_search_with_score(query, k=k)
+    results = vector_store.similarity_search_with_relevance_scores(query, k=k)
     docs: list[Document] = []
     for doc, score in results:
         doc.metadata = {**doc.metadata, "score": float(score)}
@@ -222,7 +225,8 @@ def upsert_file(
         vector_store = Chroma(
             persist_directory=persist_dir,
             embedding_function=embeddings,
-        )
+            collection_configuration=_COSINE_CONFIG,
+         )
         vector_store.add_documents(documents=chunks)
     logger.info("Upserted %d chunks across %d source(s)", len(chunks), len(sources))
 
