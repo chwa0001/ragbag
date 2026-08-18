@@ -80,7 +80,12 @@ async def spa_fallback(full_path: str) -> FileResponse:
     index = BUILD_DIR / "index.html"
     if index.exists():
         return FileResponse(index)
-    raise ValueError("Static build not found; run 'npm run build' in frontend/.")
+    raise HTTPException(
+        status_code=404,
+        detail="Not found; run 'npm run build' in frontend/ to build the static app.",
+    )
 
 
 logger.info("FastAPI application initialized on %s:%d", settings.host, settings.port)
+if not settings.rag_api_key:
+    logger.warning("RAG_API_KEY is not set; API authentication is disabled.")

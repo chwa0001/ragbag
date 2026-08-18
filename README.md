@@ -95,31 +95,32 @@ Request:
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/chat \
-     "Content-Type: application/json" \
-     '{"message": "What is RAG?"}'
+     -H "Content-Type: application/json" \
+     -d '{"message": "What is RAG?"}'
 ```
 
 Response:
 
 ```json
 {
-    nswer": "RAG combines retrieval and generation...",
-    ources": [
+  "answer": "RAG combines retrieval and generation...",
+  "sources": [
     {
       "content": "RAG is a technique that augments LLMs with external knowledge.",
       "source": "/path/to/data/doc1.md",
       "score": 0.95
     }
-    }
+  ]
+}
 ```
 
 If `RAG_API_KEY` is set in `.env`, include the key in the `X-API-Key` header:
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/chat \
-     "Content-Type: application/json" \
-     "X-API-Key: your-secret" \
-     '{"message": "What is RAG?"}'
+      -H "Content-Type: application/json" \
+      -H "X-API-Key: your-secret" \
+      -d '{"message": "What is RAG?"}'
 ```
 
 ## Guardrails

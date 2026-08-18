@@ -2,15 +2,19 @@
 """Inspect and clean the ChromaDB knowledge base from the command line.
 
 Usage:
-    uv run python scripts/inspect.py            # list sources and chunk counts
-    uv run python scripts/inspect.py --purge NOTE.md   # remove one source's chunks
+    uv run python scripts/kb_inspect.py             # list sources and chunk counts
+    uv run python scripts/kb_inspect.py --purge NOTE.md    # remove one source's chunks
 """
 
 import argparse
+import sys
+from pathlib import Path
 from typing import Any
 
-from app.config import settings
-from app.rag.pipeline import list_knowledge_base, purge_source
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.config import settings  # noqa: E402
+from app.rag.pipeline import list_knowledge_base, purge_source  # noqa: E402
 
 
 def print_summary(summary: dict[str, Any]) -> None:

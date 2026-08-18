@@ -2,9 +2,12 @@
 
 import logging
 import sys
+from pathlib import Path
 
-from app.config import settings
-from app.services.rag_service import ingest_documents
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.config import settings  # noqa: E402
+from app.services.rag_service import ingest_documents  # noqa: E402
 
 logging.basicConfig(
     level=settings.log_level,
