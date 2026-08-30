@@ -196,7 +196,7 @@ All variables are read from `.env` (see `.env.example` for the template).
 | `RATE_LIMIT_PER_MINUTE` | `60`                      | Max `/chat` requests per minute per client    |
 | `LOG_LEVEL`              | `INFO`                    | Logging level                                 |
 | `GUARDRAILS_ENABLED`     | `true`                     | Enable/disable guardrail scanning on `/chat`   |
-| `GUARDRAIL_INPUT_SCANNERS` | `BanSubstrings,TokenLimit,InvisibleText` | Comma-separated input scanners |
+| `GUARDRAIL_INPUT_SCANNERS` | `BanSubstrings,TokenLimit,InvisibleText,Regex,PII` | Comma-separated input scanners |
 | `GUARDRAIL_OUTPUT_SCANNERS` | `BanSubstrings,Regex`      | Comma-separated output scanners              |
 | `GUARDRAIL_INPUT_BANNED_SUBSTRINGS` | _(empty)_         | Comma-separated substrings blocked in input   |
 | `GUARDRAIL_OUTPUT_BANNED_SUBSTRINGS` | `secret,password`   | Comma-separated substrings blocked in output  |

@@ -70,6 +70,17 @@
 ### Backend Verification (2026-08-19, streaming pass)
 - `uv run pytest tests/test_rag_service.py tests/test_api.py -q` → **25 passed, 5 warnings** (Typer/Starlette deprecations only). Covers `answer_question_stream` (success, input-blocked, no-vector-store, output-replaced-by-PII-mask, output-blocked) and the streaming `/api/v1/chat` route.
 
+### Backend Verification (2026-08-30, SG-FIN PII change)
+- Change under test: default `guardrail_input_scanners` now `BanSubstrings,TokenLimit,InvisibleText,Regex,PII` (`app/config/__init__.py`); `SgFinRecognizer` registered on the Presidio analyzer (`app/services/guardrail_service.py`).
+- Fixed a stray `2` typo left in `guardrail_service.py` from the in-progress edit, and re-sorted the new import (ruff I001).
+- Synced `.env.example` and `README.md` `GUARDRAIL_INPUT_SCANNERS` to the new default (AGENTS.md requires config/env/README/tests in sync).
+- Added 2 tests: `test_check_input_masks_sg_nric` (`S1234567J`) and `test_check_input_masks_sg_fin` (`T9876543K`), asserting both mask to `<SG_NRIC_FIN>`.
+- Manual PII round-trip (real Presidio, en NLP): NRIC `S1234567J` and FIN `T9876543K` both masked to `<SG_NRIC_FIN>`; recognizer loads as `SgFinRecognizer`.
+- `uv run ruff check .` → All checks passed.
+- `uv run ruff format --check .` → 28 files already formatted.
+- `uv run mypy .` → Success, no issues in 17 source files.
+- `uv run pytest tests/ -q` → **55 passed, 5 warnings** (pre-existing Typer/Starlette deprecations only; was 53, +2 new SG-FIN tests).
+
 ### Backend Verification (2026-08-20, green — all prior failures resolved)
 - `uv run ruff check .` → **All checks passed** (fixed: unsorted imports in `tests/test_api.py`; 3 long lines in `tests/test_rag_service.py`; `ruff format` normalized 5-space indentation in `tests/test_rag_service.py`, `app/config/__init__.py`, `app/services/rag_service.py`).
 - `uv run ruff format --check .` → **28 files already formatted**.

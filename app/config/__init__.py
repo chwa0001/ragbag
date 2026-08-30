@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     # input: BanSubstrings, TokenLimit, InvisibleText, Regex
     # output: BanSubstrings, Regex
     # Add "PII" / "DetectPII" to enable Presidio PII masking (mask, not block).
-    guardrail_input_scanners: str = "BanSubstrings,TokenLimit,InvisibleText"
+    guardrail_input_scanners: str = "BanSubstrings,TokenLimit,InvisibleText,Regex,PII"
     guardrail_output_scanners: str = "BanSubstrings,Regex"
     guardrail_input_banned_substrings: str = ""
     guardrail_input_blocked_patterns: str = ""

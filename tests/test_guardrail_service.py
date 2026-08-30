@@ -112,6 +112,30 @@ def test_check_input_masks_phone_number(reset_guardrail_state):
     assert "<PHONE_NUMBER>" in result.message
 
 
+def test_check_input_masks_sg_nric(reset_guardrail_state):
+    with (
+        patch("app.config.settings.guardrails_enabled", True),
+        patch("app.config.settings.guardrail_input_scanners", "PII"),
+        patch("app.services.guardrail_service._input_scanners", None),
+    ):
+        result = check_input("My NRIC is S1234567J, please help.")
+    assert result.allowed
+    assert "S1234567J" not in result.message
+    assert "<SG_NRIC_FIN>" in result.message
+
+
+def test_check_input_masks_sg_fin(reset_guardrail_state):
+    with (
+        patch("app.config.settings.guardrails_enabled", True),
+        patch("app.config.settings.guardrail_input_scanners", "PII"),
+        patch("app.services.guardrail_service._input_scanners", None),
+    ):
+        result = check_input("The applicant FIN is T9876543K.")
+    assert result.allowed
+    assert "T9876543K" not in result.message
+    assert "<SG_NRIC_FIN>" in result.message
+
+
 def test_check_input_masks_ip_address(reset_guardrail_state):
     with (
         patch("app.config.settings.guardrails_enabled", True),

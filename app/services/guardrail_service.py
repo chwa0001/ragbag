@@ -27,6 +27,7 @@ from guardrails_ai.regex_match import RegexMatch  # type: ignore[import-untyped]
 from guardrails_ai.types.validation_result import Outcome  # type: ignore[import-untyped]
 from guardrails_ai.valid_length import ValidLength  # type: ignore[import-untyped]
 from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer.predefined_recognizers import SgFinRecognizer
 from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig
 
@@ -115,6 +116,7 @@ def _get_pii_analyzer() -> AnalyzerEngine:
 
     if _pii_analyzer is None:
         _pii_analyzer = AnalyzerEngine()
+        _pii_analyzer.registry.add_recognizer(SgFinRecognizer())
         logger.info("Loaded Presidio AnalyzerEngine")
 
     return _pii_analyzer
