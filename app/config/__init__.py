@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     guardrail_output_blocked_patterns: str = ""
     guardrail_input_max_tokens: int = 8192
     guardrail_blocked_message: str = (
-         "I'm sorry, I can't help with that. Please rephrase your request."
+        "I'm sorry, I can't help with that. Please rephrase your request."
     )
     # PII masking (Presidio). Comma-separated PII entity types; empty falls back
     # to the default set in guardrail_service.

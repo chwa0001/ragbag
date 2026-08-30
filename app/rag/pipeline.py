@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import chromadb
+from chromadb.api.collection_configuration import CreateCollectionConfiguration
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_ollama import OllamaEmbeddings
@@ -18,7 +19,7 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 _DEFAULT_COLLECTION_NAME = "langchain"
-_COSINE_CONFIG = {"hnsw": {"space": "cosine"}}
+_COSINE_CONFIG: CreateCollectionConfiguration = {"hnsw": {"space": "cosine"}}
 
 
 def _get_embedding_model() -> OllamaEmbeddings:
@@ -226,7 +227,7 @@ def upsert_file(
             persist_directory=persist_dir,
             embedding_function=embeddings,
             collection_configuration=_COSINE_CONFIG,
-         )
+        )
         vector_store.add_documents(documents=chunks)
     logger.info("Upserted %d chunks across %d source(s)", len(chunks), len(sources))
 

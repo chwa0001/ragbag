@@ -1,48 +1,98 @@
-import { useCallback, useState } from 'react';
-import { API_BASE, type Message } from '../types';
+import { useCallback, useRef, useState } from 'react';
+import { API_BASE, type ChatEvent, type Message } from '../types';
 
 export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const assistantIndexRef = useRef<number>(-1);
 
   const sendMessage = useCallback(async (text: string) => {
     if (!text.trim() || loading) return;
 
     const userMessage: Message = { role: 'user', content: text.trim() };
-    setMessages((prev) => [...prev, userMessage]);
+    const assistantMessage: Message = { role: 'assistant', content: '' };
+    setMessages((prev) => {
+      const next = [...prev, userMessage, assistantMessage];
+      assistantIndexRef.current = next.length - 1;
+      return next;
+     });
     setLoading(true);
     setError(null);
+
+    const patchAssistant = (updater: (m: Message) => Message) =>
+      setMessages((prev) =>
+         prev.map((m, i) => (i === assistantIndexRef.current ? updater(m) : m)),
+       );
 
     try {
       const response = await fetch(`${API_BASE}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: userMessage.content }),
-      });
+       });
 
       if (!response.ok) throw new Error('Failed to get response');
+      if (!response.body) throw new Error('Empty response stream');
 
-      const data = await response.json();
-      const assistantMessage: Message = {
-        role: 'assistant',
-        content: data.answer,
-        sources: data.sources || [],
-      };
-      setMessages((prev) => [...prev, assistantMessage]);
-    } catch (err) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (value) {
+          buffer += decoder.decode(value, { stream: true });
+
+          let newlineIdx: number;
+          while ((newlineIdx = buffer.indexOf('\n')) !== -1) {
+            const line = buffer.slice(0, newlineIdx).trim();
+            buffer = buffer.slice(newlineIdx + 1);
+            if (!line) continue;
+            patchAssistant(handleEvent(line));
+          }
+        }
+        if (done) break;
+      }
+     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error');
-      setMessages((prev) => prev.filter((m) => m !== userMessage));
-    } finally {
+      setMessages((prev) => prev.filter((m) => m !== userMessage && m !== assistantMessage));
+     } finally {
+      assistantIndexRef.current = -1;
       setLoading(false);
     }
   }, [loading]);
 
   const addMessage = useCallback((message: Message) => {
     setMessages((prev) => [...prev, message]);
-   }, []);
+  }, []);
 
   const clearError = useCallback(() => setError(null), []);
 
   return { messages, loading, error, sendMessage, addMessage, clearError };
+}
+
+function handleEvent(line: string): (m: Message) => Message {
+  let event: ChatEvent;
+  try {
+    event = JSON.parse(line);
+  } catch {
+    return (m) => m;
+  }
+
+  switch (event.type) {
+    case 'sources':
+      return (m) => ({ ...m, sources: event.sources });
+    case 'token':
+      return (m) => ({ ...m, content: m.content + event.content });
+    case 'blocked':
+      return (m) => ({ ...m, content: event.message });
+    case 'replace':
+      return (m) => ({ ...m, content: event.message });
+    case 'error':
+      return (m) => ({ ...m, content: event.message });
+    case 'done':
+    default:
+      return (m) => m;
+  }
 }

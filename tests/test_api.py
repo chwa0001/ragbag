@@ -1,5 +1,8 @@
 """Tests for the FastAPI application."""
 
+import json
+from collections.abc import AsyncIterator
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -11,19 +14,28 @@ from main import app
 client = TestClient(app)
 
 
-@pytest.fixture
-def mock_answer():
-    """Return a mock answer_question result."""
-    return {
-        "answer": "RAG stands for Retrieval Augmented Generation.",
-        "sources": [
-            {
-                "content": "RAG is a technique that augments LLMs with external knowledge.",
-                "source": "doc1.pdf",
-                "score": 0.95,
-            }
-        ],
-    }
+def _stream_factory(events: list[dict[str, Any]]):
+    """Return a sync callable that yields the given events as an async generator.
+
+    Used as a ``side_effect`` so the patched ``answer_question_stream(query, k=4)``
+    actually returns a real async generator (a plain ``return_value`` would hand
+    back the function object without invoking it).
+    """
+
+    def _callable(_query: str, _k: int = 4) -> AsyncIterator[dict[str, Any]]:
+        async def _gen() -> AsyncIterator[dict[str, Any]]:
+            for event in events:
+                yield event
+
+        return _gen()
+
+    return _callable
+
+
+def _parse_ndjson(body: bytes) -> list[dict[str, Any]]:
+    """Parse a concatenated NDJSON body (one JSON object per line) into events."""
+    lines = [line for line in body.decode("utf-8").split("\n") if line.strip()]
+    return [json.loads(line) for line in lines]
 
 
 @pytest.fixture
@@ -42,11 +54,28 @@ def test_health_check():
     assert resp.json()["status"] == "healthy"
 
 
-def test_chat_success(mock_answer, api_key_header):
-    """POST /chat should return answer and sources with valid API key."""
-    with patch("app.api.routes.answer_question") as mock_fn:
-        mock_fn.return_value = mock_answer
-
+def test_chat_success(api_key_header):
+    """POST /chat should stream sources, token, and done events as NDJSON."""
+    events = [
+        {
+            "type": "sources",
+            "sources": [
+                {
+                    "content": "RAG is a technique that augments LLMs with external knowledge.",
+                    "source": "doc1.pdf",
+                    "score": 0.95,
+                    "page": None,
+                }
+            ],
+        },
+        {"type": "token", "content": "RAG stands for "},
+        {"type": "token", "content": "Retrieval Augmented Generation."},
+        {"type": "done"},
+    ]
+    with patch(
+        "app.api.routes.answer_question_stream",
+        side_effect=_stream_factory(events),
+    ):
         resp = client.post(
             "/api/v1/chat",
             json={"message": "What is RAG?"},
@@ -54,24 +83,24 @@ def test_chat_success(mock_answer, api_key_header):
         )
 
         assert resp.status_code == 200
-        data = resp.json()
-        assert "answer" in data
-        assert "sources" in data
-        assert len(data["sources"]) == 1
-        assert data["sources"][0]["source"] == "doc1.pdf"
-
-
-def test_chat_unauthorized_without_api_key(mock_answer, api_key_header):
-    """POST /chat with wrong API key should return 401."""
-    with patch("app.api.routes.answer_question") as mock_fn:
-        mock_fn.return_value = mock_answer
-        resp = client.post(
-            "/api/v1/chat",
-            json={"message": "What is RAG?"},
-            headers={"X-API-Key": "wrong-key"},
+        assert resp.headers["content-type"].startswith("application/x-ndjson")
+        parsed = _parse_ndjson(resp.content)
+        assert [e["type"] for e in parsed] == ["sources", "token", "token", "done"]
+        assert parsed[0]["sources"][0]["source"] == "doc1.pdf"
+        assert "".join(e["content"] for e in parsed if e["type"] == "token") == (
+            "RAG stands for Retrieval Augmented Generation."
         )
-        assert resp.status_code == 401
-        assert resp.json()["detail"] == "Unauthorized"
+
+
+def test_chat_unauthorized_without_api_key(api_key_header):
+    """POST /chat with wrong API key should return 401."""
+    resp = client.post(
+        "/api/v1/chat",
+        json={"message": "What is RAG?"},
+        headers={"X-API-Key": "wrong-key"},
+    )
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "Unauthorized"
 
 
 def test_chat_empty_message(api_key_header):
@@ -94,38 +123,79 @@ def test_chat_missing_message(api_key_header):
     assert resp.status_code == 422
 
 
-def test_chat_internal_error(mock_answer):
-    """POST /chat that raises an exception should return 500 with generic message."""
-    with patch("app.api.routes.answer_question") as mock_fn:
-        mock_fn.side_effect = Exception("DB connection failed")
+def test_chat_internal_error():
+    """POST /chat whose stream generator raises should emit an in-band error + done."""
 
+    async def _boom(_query: str, _k: int = 4) -> AsyncIterator[dict[str, Any]]:
+        raise Exception("DB connection failed")
+        yield  # pragma: no cover - makes this an async generator
+
+    with patch("app.api.routes.answer_question_stream", side_effect=_boom):
         resp = client.post(
             "/api/v1/chat",
             json={"message": "What is RAG?"},
             headers={"X-API-Key": "test-secret-key"},
         )
 
-        assert resp.status_code == 500
-        assert resp.json()["detail"] == "An internal error occurred."
+        assert resp.status_code == 200
+        parsed = _parse_ndjson(resp.content)
+        assert parsed[-1]["type"] == "done"
+        assert any(e["type"] == "error" for e in parsed)
+        assert any(
+            e["type"] == "error" and "internal error" in e["message"].lower() for e in parsed
+        )
 
 
-def test_chat_api_key_not_set(mock_answer):
+def test_chat_api_key_not_set():
     """POST /chat without RAG_API_KEY set should allow all requests (no auth)."""
     original = settings.rag_api_key
     settings.rag_api_key = ""
     try:
-        with patch("app.api.routes.answer_question") as mock_fn:
-            mock_fn.return_value = mock_answer
-
+        events = [
+            {"type": "sources", "sources": []},
+            {"type": "token", "content": "ok"},
+            {"type": "done"},
+        ]
+        with patch(
+            "app.api.routes.answer_question_stream",
+            side_effect=_stream_factory(events),
+        ):
             resp = client.post(
                 "/api/v1/chat",
                 json={"message": "What is RAG?"},
                 headers={},
             )
-
             assert resp.status_code == 200
     finally:
         settings.rag_api_key = original
+
+
+def test_chat_output_replace_event(api_key_header):
+    """POST /chat should surface a 'replace' event when output is PII-masked."""
+    events = [
+        {"type": "sources", "sources": []},
+        {"type": "token", "content": "my phone is 555-1234"},
+        {
+            "type": "replace",
+            "message": "my phone is [PII]",
+        },
+        {"type": "done"},
+    ]
+    with patch(
+        "app.api.routes.answer_question_stream",
+        side_effect=_stream_factory(events),
+    ):
+        resp = client.post(
+            "/api/v1/chat",
+            json={"message": "What is my number?"},
+            headers=api_key_header,
+        )
+
+        assert resp.status_code == 200
+        parsed = _parse_ndjson(resp.content)
+        replace_events = [e for e in parsed if e["type"] == "replace"]
+        assert len(replace_events) == 1
+        assert replace_events[0]["message"] == "my phone is [PII]"
 
 
 def test_chat_rate_limit_exceeded():
@@ -133,9 +203,15 @@ def test_chat_rate_limit_exceeded():
     original_limit = settings.rate_limit_per_minute
     settings.rate_limit_per_minute = 5
     try:
-        with patch("app.api.routes.answer_question") as mock_fn:
-            mock_fn.return_value = mock_answer
-
+        events = [
+            {"type": "sources", "sources": []},
+            {"type": "token", "content": "x"},
+            {"type": "done"},
+        ]
+        with patch(
+            "app.api.routes.answer_question_stream",
+            side_effect=_stream_factory(events),
+        ):
             responses = []
             for _ in range(6):
                 resp = client.post(

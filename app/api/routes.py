@@ -1,24 +1,25 @@
 """FastAPI routes for the RAG chatbot API."""
 
+import json
 import logging
 import os
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
 
 from app.api.rate_limit import limiter
 from app.config import settings
 from app.models.chat import (
     ChatRequest,
-    ChatResponse,
     IngestResponse,
     KnowledgeBaseResponse,
-    SourceDoc,
     SourceSummary,
 )
 from app.services.rag_service import (
-    answer_question,
+    answer_question_stream,
     ingest_single_file,
     knowledge_base_summary,
 )
@@ -40,36 +41,46 @@ def verify_api_key(x_api_key: str = Header(default=None)) -> bool:
 
 @router.post(
     "/chat",
-    response_model=ChatResponse,
-    summary="Chat with the RAG-powered assistant",
+    summary="Chat with the RAG-powered assistant (streaming)",
     dependencies=[Depends(verify_api_key)],
     tags=["chat"],
 )
 @limiter.limit(lambda: f"{settings.rate_limit_per_minute}/minute")
-async def chat(request: Request, body: ChatRequest) -> ChatResponse:
-    """Handle a user query and return the generated answer with source documents.
+async def chat(request: Request, body: ChatRequest) -> StreamingResponse:
+    """Handle a user query and stream the generated answer as NDJSON events.
 
     The service retrieves relevant context from the ChromaDB vector store,
-    injects it into the prompt, and generates a response via the local LLM.
+    injects it into the prompt, and streams tokens via the local LLM. The first
+    event carries the source documents (known before generation), followed by one
+    event per token, then a terminal ``done`` event. Guardrail blocks and stream
+    errors are surfaced in-band as ``blocked``/``error`` events rather than HTTP
+    500s, since the 200 response has already begun streaming.
     """
+    return StreamingResponse(
+        _stream_response(body.message),
+        media_type="application/x-ndjson",
+    )
+
+
+async def _stream_response(query: str) -> AsyncIterator[str]:
+    """Yield NDJSON event lines (one JSON object per line) for a query."""
     try:
-        result: dict[str, Any] = answer_question(body.message)
-        sources: list[SourceDoc] = [
-            SourceDoc(
-                content=src["content"],
-                source=src["source"],
-                score=src["score"],
-                page=src.get("page"),
-             )
-            for src in result.get("sources", [])
-        ]
-        return ChatResponse(
-            answer=str(result["answer"]),
-            sources=sources,
-        )
+        async for event in answer_question_stream(query):
+            line = json.dumps(event, ensure_ascii=False)
+            logger.debug("Stream event: %s", line)
+            yield f"{line}\n"
     except Exception:
-        logger.error("Error processing query", exc_info=True)
-        raise HTTPException(status_code=500, detail="An internal error occurred.")
+        # The 200 response has started, so report the failure in-band instead of
+        # raising (which would surface as a 500 / truncated stream).
+        logger.error("Error streaming query", exc_info=True)
+        yield (
+            json.dumps(
+                {"type": "error", "message": "An internal error occurred."},
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        yield json.dumps({"type": "done"}, ensure_ascii=False) + "\n"
 
 
 @router.post(

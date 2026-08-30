@@ -10,7 +10,6 @@ import {
   Typography,
   Tooltip,
 } from '@mui/material';
-import SmartToyIcon from '@mui/icons-material/SmartToy';
 import SendIcon from '@mui/icons-material/Send';
 import MessageBubble from './MessageBubble';
 import KnowledgeBasePanel from './KnowledgeBasePanel';
@@ -21,17 +20,6 @@ import type { Message } from '../types';
 export default function Chat() {
   const [input, setInput] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
-
-  const robotAvatarBg = {
-    width: 32,
-    height: 32,
-    borderRadius: '50%',
-    backgroundColor: '#2a2f3a',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-      } as const;
 
   const {
     messages,
@@ -107,20 +95,8 @@ export default function Chat() {
             </Box>
         )}
           {messages.map((msg: Message, i) => (
-            <MessageBubble key={i} message={msg} />
-          ))}
-          {loading && (
-            <Box sx={{ display: 'flex', justifyContent: 'flex-start', mb: 2 }}>
-                <Box sx={{ display: 'flex', alignItems: 'flex-start', maxWidth: '80%' }}>
-                  <div style={robotAvatarBg}>
-                  <SmartToyIcon/>
-                </div>
-                  <Paper elevation={0} sx={{ p: 2, borderRadius: 2, bgcolor: '#2a2f3a' }}>
-                  <CircularProgress size={20} />
-                </Paper>
-              </Box>
-            </Box>
-          )}
+             <MessageBubble key={i} message={msg} />
+           ))}
           <div ref={messagesEndRef} />
         </Box>
 

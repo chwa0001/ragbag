@@ -1,9 +1,37 @@
 # Workflow State
 
 ## Current Status
-- Active role: all roles complete for this pass (2026-08-18)
-- Current task: backlog defects 1–3 fixed; Enhancement #2 (live Ollama end-to-end) verified; **Enhancement #1 (split home.tsx) done**; the `scripts/inspect.py` shadowing defect fixed.
-- Overall status: Green. Backend passes (ruff/mypy/40 tests); frontend passes (tsc + vite build + eslint); UI smoke-tested in browser; live RAG round-trip confirmed against real Ollama.
+- Active role: Implementor (2026-08-20)
+- Current task: convert `POST /chat` from non-streaming (JSON) to **streaming** (token-by-token NDJSON over `StreamingResponse`).
+- Overall status: **Green.** Streaming (service + route + frontend) done; the previously-flagged backend ruff/mypy failures are now resolved — `ruff check`/`ruff format --check`/`mypy` (17 files) all pass, `pytest` → **53 passed**, frontend `tsc --noEmit` + `eslint` clean.
+
+## Streaming Conversion (2026-08-19)
+### Planner
+- Goal: stream LLM tokens to the client instead of returning one JSON body.
+- Transport: **NDJSON** via FastAPI `StreamingResponse` (`media_type=application/x-ndjson`; one JSON object per line). Chosen over SSE for simpler, robust parsing in `fetch` + `getReader`/`TextDecoder`.
+- Event contract (one JSON object per line):
+   - `{"type":"sources","sources":[SourceDoc,...]}` — emitted first (known before generation).
+   - `{"type":"token","content":"..."}` — per LLM chunk, emitted as generated.
+   - `{"type":"blocked","message":"..."}` — emitted when an output/input guardrail blocks; **overwrites** the in-flight message content (final displayed text is the safe message even though tokens were streamed).
+   - `{"type":"error","message":"..."}` — in-band error (streaming means no HTTP 500 after 200).
+   - `{"type":"done"}` — terminal, marks the message non-streaming.
+- Guardrail strategy: **input guard pre-stream (full check); output guard after generation on the full accumulated text, emitted as a `blocked` event that overwrites content.** (Default output scanners are `BanSubstrings,Regex` — no PII masking on output by default; PII-on-output would need whole-text and is not handled incrementally.)
+- Keep `answer_question` (sync, `invoke`) for backward compatibility + existing `test_rag_service.py`; add `answer_question_stream` (async generator) used by the route. Shared prep (input guard + store load + retrieval + context + sources) factored into one helper to avoid duplication.
+- `chain.py`: **no change** — `OllamaLLM` already has `_astream`/`astream`; `chain.astream(...)` streams.
+
+### Debater
+- Confirmed: NDJSON over SSE for parse simplicity. Guardrail-overwriting-content on `blocked` preserves output-guard semantics under streaming. Keeping `answer_question` avoids breaking `test_rag_service.py`. Surgical: only the chat path + its tests + README + FE.
+
+### Implementor
+- (in progress)
+
+### Frontend streaming client (2026-08-19)
+- `frontend/src/types/index.ts` — added a `ChatEvent` union type mirroring the NDJSON event contract (`sources`/`token`/`blocked`/`replace`/`error`/`done`).
+- `frontend/src/hooks/useChat.ts` — rewrote `sendMessage` to consume the NDJSON stream via `fetch` + `ReadableStream` reader + `TextDecoder`, parsing line-by-line (handles partial UTF-8 chunks across reads). Seeds an empty assistant bubble and patches it in place: `token` appends, `sources` sets sources, `blocked`/`replace`/`error` overwrite content. Removed the old `response.json()` path.
+- `frontend/src/components/MessageBubble.tsx` — assistant bubble shows a `CircularProgress` typing indicator while `content === ''`, else renders text.
+- `frontend/src/components/home.tsx` — removed the now-redundant standalone "thinking" spinner (the empty assistant bubble shows it instead); dropped the unused `SmartToyIcon` import and `robotAvatarBg` const.
+- Decisions: keep the public `useChat` return shape unchanged so `home.tsx`/consumers need no other change; in-place patching of the seeded assistant message gives live token-by-token rendering.
+- Verification (frontend, clean): `npm run build` (tsc + vite → `backend/build/`) passes; `npm run lint` passes (0 problems).
 
 ## Baseline (verified on this branch, 2026-08-18)
 - Backend: `ruff check` / `ruff format --check` / `mypy` (strict, 17 files) all clean; `pytest` → **40 passed**.
@@ -36,8 +64,25 @@
 
 ## Verification (run after each change)
 - Backend: `uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest tests/ -q`
-- Frontend: `npm run build && npm run lint`  (run from `frontend/`)
+- Frontend: `npm run build && npm run lint`   (run from `frontend/`)
 - Live (optional, requires Ollama): see "To Enhance" #2.
+
+### Backend Verification (2026-08-19, streaming pass)
+- `uv run pytest tests/test_rag_service.py tests/test_api.py -q` → **25 passed, 5 warnings** (Typer/Starlette deprecations only). Covers `answer_question_stream` (success, input-blocked, no-vector-store, output-replaced-by-PII-mask, output-blocked) and the streaming `/api/v1/chat` route.
+
+### Backend Verification (2026-08-20, green — all prior failures resolved)
+- `uv run ruff check .` → **All checks passed** (fixed: unsorted imports in `tests/test_api.py`; 3 long lines in `tests/test_rag_service.py`; `ruff format` normalized 5-space indentation in `tests/test_rag_service.py`, `app/config/__init__.py`, `app/services/rag_service.py`).
+- `uv run ruff format --check .` → **28 files already formatted**.
+- `uv run mypy .` → **Success: no issues in 17 source files** (fixed 5 errors — see below).
+- `uv run pytest tests/ -q` → **53 passed, 5 warnings** (Typer/Starlette deprecations only).
+- **mypy fixes applied (3 files):**
+   - `app/rag/pipeline.py` — `_COSINE_CONFIG` now typed `CreateCollectionConfiguration` (imported from `chromadb.api.collection_configuration`, which avoids the strict-mode implicit-re-export error); used by `persist_vector_store`, `get_vector_store`, `upsert_file`.
+   - `app/services/guardrail_service.py:129` — `AnonymizerEngine()` annotated `# type: ignore[no-untyped-call]` (Presidio ships no `.pyi` stubs), matching the existing `# type: ignore[import-untyped]` convention for guardrails imports.
+   - `app/services/guardrail_service.py:226` — `anonymizer.anonymize(analyzer_results=...)` annotated `# type: ignore[arg-type]` (known Presidio quirk: analyzer vs anonymizer `RecognizerResult` are structurally identical but from incompatible modules).
+- **Frontend (no files changed this session; state unchanged from 2026-08-19):**
+   - `./node_modules/.bin/tsc --noEmit` → exit 0 (no type errors).
+   - `./node_modules/.bin/eslint .` → exit 0 (no problems).
+   - Note: `tsc -b` / `vite build` hang in this shell environment (project-reference build); a direct `tsc --noEmit` confirms the code type-checks.
 
 ---
 

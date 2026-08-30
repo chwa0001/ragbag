@@ -11,6 +11,14 @@ export interface Message {
   sources?: SourceDoc[];
 }
 
+export type ChatEvent =
+  | { type: 'sources'; sources: SourceDoc[] }
+  | { type: 'token'; content: string }
+  | { type: 'blocked'; message: string }
+  | { type: 'replace'; message: string }
+  | { type: 'error'; message: string }
+  | { type: 'done' };
+
 export interface KnowledgeBase {
   totalChunks: number;
   sourceCount: number;

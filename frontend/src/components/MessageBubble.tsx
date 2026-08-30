@@ -1,4 +1,4 @@
-import { Box, Paper, Typography, Divider } from '@mui/material';
+import { Box, Paper, Typography, Divider, CircularProgress } from '@mui/material';
 import type { Message } from '../types';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import FaceIcon from '@mui/icons-material/Face';
@@ -47,17 +47,21 @@ export default function MessageBubble({ message }: { message: Message }) {
       {isAssistant && <RobotAvatar />}
       <Box sx={{ display: 'flex', alignItems: 'flex-start', maxWidth: '80%' }}>
         <Paper
-          elevation={0}
-          sx={{
-            p: 2,
-            borderRadius: 2,
-            bgcolor: isAssistant ? '#2a2f3a' : '#1976d2',
-            color: isAssistant ? 'text.primary' : '#fff',
-          }}
-        >
-          <Typography variant="body1" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-            {message.content}
-          </Typography>
+           elevation={0}
+           sx={{
+             p: 2,
+             borderRadius: 2,
+             bgcolor: isAssistant ? '#2a2f3a' : '#1976d2',
+             color: isAssistant ? 'text.primary' : '#fff',
+            }}
+          >
+            {isAssistant && message.content === '' ? (
+              <CircularProgress size={20} />
+            ) : (
+              <Typography variant="body1" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                {message.content}
+              </Typography>
+            )}
           {hasSources && (
             <>
               <Divider sx={{ my: 1, opacity: isAssistant ? 0.1 : 0.2 }} />

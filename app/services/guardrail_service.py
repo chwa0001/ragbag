@@ -126,7 +126,7 @@ def _get_pii_anonymizer() -> AnonymizerEngine:
     global _pii_anonymizer
 
     if _pii_anonymizer is None:
-        _pii_anonymizer = AnonymizerEngine()
+        _pii_anonymizer = AnonymizerEngine()  # type: ignore[no-untyped-call]
         logger.info("Loaded Presidio AnonymizerEngine")
 
     return _pii_anonymizer
@@ -223,7 +223,7 @@ def _mask_pii(text: str) -> str:
 
     anonymized = anonymizer.anonymize(
         text=text,
-        analyzer_results=analyzer_results,
+        analyzer_results=analyzer_results,  # type: ignore[arg-type]
         operators=_build_pii_operators(),
     )
 
