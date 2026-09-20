@@ -238,9 +238,28 @@ When state needs to be shared across components:
 - Run `npm run dev` from `frontend/` for development
 - Run `npm run build` from `frontend/` to verify production builds
 - Run `npm run lint` from `frontend/` for ESLint checks
-- The frontend builds to `backend/build/` for static serving
+- `vite.config.ts` `build.outDir` is env-driven: `process.env.VITE_OUT_DIR || '../../backend/build'`. Local dev (uvicorn serving) emits to `backend/build/`; Docker build sets `VITE_OUT_DIR=/app/dist`. Do not revert to a hardcoded `backend/build` path — it breaks the Docker build context.
 - Do not commit `node_modules/`
 - Always run `npm run build` before claiming frontend work is complete
+
+---
+
+## Deployment (Docker)
+
+Frontend and backend ship as **two independent containers**, orchestrated by
+`docker-compose.yml`. Ollama runs on the host (not in compose); the backend
+container reaches it via `host.docker.internal:11434` (set in compose as
+`OLLAMA_BASE_URL`), with `extra_hosts: host-gateway`.
+
+- `Dockerfile.backend` — `python:3.12-slim` + `uv` (`uv sync --frozen --no-dev`),
+  serves only the FastAPI API on `0.0.0.0:8000` (`uvicorn main:app`).
+- `Dockerfile.frontend` — multi-stage `node:22-alpine` build (with `VITE_OUT_DIR=/app/dist`) → `nginx:alpine` serving the SPA + reverse-proxying `/api/` to `backend:8000` (see `nginx.conf`).
+- `docker-compose.yml` — `web` (port 80) and `backend` (port 8000); `.env` is
+  loaded into the backend. `main.py`'s static-fallback code is retained (harmless,
+  guarded) so local `uvicorn`-only runs still serve the UI, but in container mode
+  nginx owns static serving.
+- Build/verify: `docker compose build`; runtime: `docker compose up --build` →
+  app at `http://localhost`, API at `http://localhost:8000`.
 
 ---
 

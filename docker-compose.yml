@@ -1,0 +1,24 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Inside the container, "localhost" is the container itself, not the host.
+      # Use host.docker.internal to reach Ollama running on the host.
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+    extra_hosts:
+       - "host.docker.internal:host-gateway"

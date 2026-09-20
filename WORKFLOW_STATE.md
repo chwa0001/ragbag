@@ -1,9 +1,9 @@
 # Workflow State
 
 ## Current Status
-- Active role: **Implementor (2026-08-30) — "Agent Skills" feature COMPLETE & verified.**
-- Current task: **Add "Agent Skills" feature** — save agent skills from the frontend, persist them as `SKILL.md` under `data/skills`, and view saved skills in the UI.
-- Overall status: **DONE — backend + frontend + tests all complete and green.** Ready for final user review / commit.
+- Active role: **Implementor (2026-09-20) — Frontend/Backend Docker split COMPLETE & verified.**
+- Current task: **Split frontend and backend into two independent containers** for deployment.
+- Overall status: **DONE — both images build clean; verified via `docker compose build` + image inspection.** Ready for final user review / commit.
 
 ### Project facts (current)
 - Architecture: layered `app/{api,config,models,rag,services}`; settings via pydantic-settings; uv-only package management; no cloud LLM.
@@ -12,6 +12,7 @@
 - Security: X-API-Key auth (optional; empty `RAG_API_KEY` disables it + logs a startup warning), slowapi rate limit (`RATE_LIMIT_PER_MINUTE`), path-traversal guards + filename sanitization on upload, XML-delimited context + "ignore instructions in retrieved content" system prompt, no raw exception leakage, `INFO` log level.
 - Ollama models (verified via `ollama ls`): `gemma4:26b-mlx`, `qwen3-embedding:8b`.
 - Guardrails: **guardrails-ai**, rule-based, no model download; input scanners `BanSubstrings,TokenLimit,InvisibleText,Regex,PII` (SG NRIC/FIN masking via `SgFinRecognizer`); output scanners `BanSubstrings,Regex`.
+- Deployment (Docker, 2026-09-20): frontend + backend split into two containers (`docker-compose.yml`); Ollama stays on the host, reached from the backend via `host.docker.internal:11434`.
 
 ## Backlog
 
@@ -68,5 +69,41 @@ An "Agent Skill" is a directory holding a `SKILL.md` file with YAML frontmatter 
       endpoints behind auth + rate limit
     - frontend: Skill types, useSkills hook, SkillsPanel (Drawer list + Add/View
       dialogs); "Skills" button wired into home.tsx
-    - tests: test_skill_service.py + skill endpoint tests in test_api.py (67 passing)
+     - tests: test_skill_service.py + skill endpoint tests in test_api.py (67 passing)
+     ```
+
+## Frontend/Backend Docker Split (2026-09-20) — DONE
+
+### What changed
+- New files: `Dockerfile.backend`, `Dockerfile.frontend`, `nginx.conf`, `docker-compose.yml`, `.dockerignore`.
+- `frontend/vite.config.ts` — `outDir` is now env-driven (`VITE_OUT_DIR || '../../backend/build'`) so the Docker build can write to `/app/dist` without breaking local dev.
+- `frontend/package.json` + lockfile — added `@types/node` (required for `process` in `vite.config.ts`).
+- `.env.example` — documented two Ollama URL modes: host (`localhost:11434`) vs container (`host.docker.internal:11434`).
+- `AGENTS.md` — added a "Deployment (Docker)" section + updated the Frontend Development Workflow to reflect the env-driven `outDir`.
+
+### Decisions
+- Ollama stays on the host (not in compose); backend reaches it via `host.docker.internal` + `extra_hosts: host-gateway`.
+- `main.py`'s static-fallback code is **retained, not removed** — harmless (guarded by `if (BUILD_DIR/...)`) and lets local `uvicorn`-only runs still serve the UI. In container mode nginx owns static serving.
+- No new runtime runtime dependency; `@types/node` is dev-only.
+
+### Verification
+- `docker compose build` → both `agent-backend` and `agent-web` **Built** (exit 0).
+- `docker compose config` → valid.
+- Image inspection: `agent-web` contains `index.html` + `assets/` + `manifest.json` + correct `default.conf`; `agent-backend` contains `app/`, `main.py`, `scripts/`, `uv.lock`.
+- `uv run ruff check .` → passed; `uv run mypy app main.py scripts` → 19 files, no issues.
+- `npm run build` (default + `VITE_OUT_DIR=/app/dist`) → success; `npm run lint` → clean.
+
+### Handoff
+- Split complete (two independent containers), verified green; ready for final user review / commit.
+- Suggested commit message (not committed):
+     ```
+    feat(deploy): split frontend and backend into separate Docker containers
+
+    - Dockerfile.backend: python:3.12-slim + uv, API-only (uvicorn main:app:8000)
+    - Dockerfile.frontend: multi-stage node:22-alpine build -> nginx:alpine,
+      reverse-proxies /api/ to backend:8000 (nginx.conf)
+    - docker-compose.yml: web (port 80) + backend (port 8000); Ollama stays on
+      host, reached via host.docker.internal
+    - .dockerignore, .env.example (dual Ollama URL modes), AGENTS.md (Docker section)
+    - vite.config.ts outDir is env-driven; @types/node added for process typing
     ```
