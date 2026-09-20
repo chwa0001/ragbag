@@ -246,20 +246,28 @@ When state needs to be shared across components:
 
 ## Deployment (Docker)
 
-Frontend and backend ship as **two independent containers**, orchestrated by
-`docker-compose.yml`. Ollama runs on the host (not in compose); the backend
-container reaches it via `host.docker.internal:11434` (set in compose as
-`OLLAMA_BASE_URL`), with `extra_hosts: host-gateway`.
+Frontend, backend, and ChromaDB ship as **three independent containers**,
+orchestrated by `docker-compose.yml`. Ollama runs on the host (not in compose);
+the backend container reaches it via `host.docker.internal:11434` (set in
+compose as `OLLAMA_BASE_URL`), with `extra_hosts: host-gateway`. ChromaDB runs
+as a sibling service (`chromadb`); the backend reaches it at
+`chromadb:8000` via `CHROMA_HOST=chromadb` (compose override of the
+`CHROMA_HOST=localhost` default in `.env`).
 
 - `Dockerfile.backend` — `python:3.12-slim` + `uv` (`uv sync --frozen --no-dev`),
   serves only the FastAPI API on `0.0.0.0:8000` (`uvicorn main:app`).
 - `Dockerfile.frontend` — multi-stage `node:22-alpine` build (with `VITE_OUT_DIR=/app/dist`) → `nginx:alpine` serving the SPA + reverse-proxying `/api/` to `backend:8000` (see `nginx.conf`).
-- `docker-compose.yml` — `web` (port 80) and `backend` (port 8000); `.env` is
-  loaded into the backend. `main.py`'s static-fallback code is retained (harmless,
-  guarded) so local `uvicorn`-only runs still serve the UI, but in container mode
-  nginx owns static serving.
+- **`chromadb` service** — image `ghcr.io/chroma-core/chroma:latest`, port
+  `8100:8000` (host:server), named volume `chroma_data` mounted at
+  `/chroma/chroma` so the knowledge base persists across rebuilds.
+- `docker-compose.yml` — `web` (port 80), `backend` (port 8000, `depends_on:
+  chromadb`), `chromadb` (port 8100); `.env` is loaded into the backend.
+  `main.py`'s static-fallback code is retained (harmless, guarded) so local
+  `uvicorn`-only runs still serve the UI, but in container mode nginx owns
+  static serving.
 - Build/verify: `docker compose build`; runtime: `docker compose up --build` →
-  app at `http://localhost`, API at `http://localhost:8000`.
+  app at `http://localhost`, API at `http://localhost:8000`, ChromaDB at
+  `http://localhost:8100`.
 
 ---
 

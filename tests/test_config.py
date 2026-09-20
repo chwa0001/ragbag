@@ -22,7 +22,8 @@ def test_settings_from_env():
             "OLLAMA_BASE_URL": "http://test:11434",
             "OLLAMA_LLM": "test-model",
             "OLLAMA_EMBEDDING_MODEL": "test-embed",
-            "CHROMA_PERSIST_DIRECTORY": "/tmp/test_chroma",
+            "CHROMA_HOST": "test-chroma",
+            "CHROMA_PORT": "8080",
             "HOST": "127.0.0.1",
             "PORT": "9999",
         },
@@ -32,7 +33,8 @@ def test_settings_from_env():
             assert fresh_settings.ollama_base_url == "http://test:11434"
             assert fresh_settings.ollama_llm == "test-model"
             assert fresh_settings.ollama_embedding_model == "test-embed"
-            assert fresh_settings.chroma_persist_directory == "/tmp/test_chroma"
+            assert fresh_settings.chroma_host == "test-chroma"
+            assert fresh_settings.chroma_port == 8080
             assert fresh_settings.host == "127.0.0.1"
             assert fresh_settings.port == 9999
 

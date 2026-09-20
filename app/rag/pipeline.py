@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import chromadb
+from chromadb.api import ClientAPI
 from chromadb.api.collection_configuration import CreateCollectionConfiguration
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
@@ -103,33 +104,42 @@ def chunk_documents(docs: list[Document]) -> list[Document]:
     return chunks
 
 
+def _get_chroma_client() -> ClientAPI:
+    """Return a ChromaDB HTTP client pointed at the configured server."""
+    return chromadb.HttpClient(
+        host=settings.chroma_host,
+        port=settings.chroma_port,
+    )
+
+
 def persist_vector_store(
     chunks: list[Document],
-    persist_dir: str = settings.chroma_persist_directory,
 ) -> Chroma:
-    """Create embeddings and persist a ChromaDB vector store."""
+    """Create embeddings and persist a ChromaDB vector store on the server."""
     embeddings = _get_embedding_model()
     vector_store = Chroma.from_documents(
         documents=chunks,
         embedding=embeddings,
-        persist_directory=persist_dir,
+        client=_get_chroma_client(),
+        collection_name=_DEFAULT_COLLECTION_NAME,
         collection_configuration=_COSINE_CONFIG,
     )
-    logger.info("Persisted vector store to %s", persist_dir)
+    logger.info("Persisted vector store to %s:%s", settings.chroma_host, settings.chroma_port)
     return vector_store
 
 
-def get_vector_store(
-    persist_dir: str = settings.chroma_persist_directory,
-) -> Chroma:
-    """Load an existing ChromaDB vector store from disk."""
+def get_vector_store() -> Chroma:
+    """Load an existing ChromaDB vector store from the server."""
     embeddings = _get_embedding_model()
     vector_store = Chroma(
-        persist_directory=persist_dir,
+        client=_get_chroma_client(),
+        collection_name=_DEFAULT_COLLECTION_NAME,
         embedding_function=embeddings,
         collection_configuration=_COSINE_CONFIG,
     )
-    logger.info("Loaded existing vector store from %s", persist_dir)
+    logger.info(
+        "Loaded existing vector store from %s:%s", settings.chroma_host, settings.chroma_port
+    )
     return vector_store
 
 
@@ -148,12 +158,10 @@ def search_vector_store(
     return docs
 
 
-def _get_chroma_collection(
-    persist_dir: str = settings.chroma_persist_directory,
-) -> chromadb.Collection:
-    """Return a raw ChromaDB collection (created if missing) for the persist dir."""
-    client = chromadb.PersistentClient(path=persist_dir)
-    return client.get_or_create_collection(name=_DEFAULT_COLLECTION_NAME)
+def _get_chroma_collection() -> chromadb.Collection:
+    """Return a raw ChromaDB collection (created if missing) from the server."""
+    collection = _get_chroma_client().get_or_create_collection(name=_DEFAULT_COLLECTION_NAME)
+    return collection
 
 
 def load_file(path: Path) -> list[Document]:
@@ -179,7 +187,6 @@ def load_file(path: Path) -> list[Document]:
 
 def ingest_file(
     path: Path,
-    persist_dir: str = settings.chroma_persist_directory,
 ) -> dict[str, str | int]:
     """Load, chunk, and idempotently store a single file.
 
@@ -194,7 +201,7 @@ def ingest_file(
     if not chunks:
         return {"status": "error", "message": "The file produced no chunks to store."}
 
-    upsert_file(chunks, persist_dir)
+    upsert_file(chunks)
     logger.info(
         "Ingested %s: %d chunks from %d document(s)",
         path.name,
@@ -210,21 +217,21 @@ def ingest_file(
 
 def upsert_file(
     chunks: list[Document],
-    persist_dir: str = settings.chroma_persist_directory,
 ) -> None:
     """Add chunks, replacing any existing chunks for the same source.
 
     Deleting by ``source`` first makes re-ingesting the same file idempotent: a
     second upload updates the knowledge base instead of creating duplicates.
     """
-    collection = _get_chroma_collection(persist_dir)
+    collection = _get_chroma_collection()
     sources = {c.metadata["source"] for c in chunks if c.metadata.get("source")}
     for source in sources:
         collection.delete(where={"source": source})
     if chunks:
         embeddings = _get_embedding_model()
         vector_store = Chroma(
-            persist_directory=persist_dir,
+            client=_get_chroma_client(),
+            collection_name=_DEFAULT_COLLECTION_NAME,
             embedding_function=embeddings,
             collection_configuration=_COSINE_CONFIG,
         )
@@ -232,15 +239,13 @@ def upsert_file(
     logger.info("Upserted %d chunks across %d source(s)", len(chunks), len(sources))
 
 
-def list_knowledge_base(
-    persist_dir: str = settings.chroma_persist_directory,
-) -> dict[str, Any]:
+def list_knowledge_base() -> dict[str, Any]:
     """Summarize what is stored in the vector database.
 
     Reports the total number of chunks and a per-source breakdown (file name ->
     chunk count), so callers can inspect the knowledge base without the LLM.
     """
-    collection = _get_chroma_collection(persist_dir)
+    collection = _get_chroma_collection()
     total = collection.count()
     per_source: dict[str, int] = defaultdict(int)
     offset = 0
@@ -264,10 +269,9 @@ def list_knowledge_base(
 
 def purge_source(
     source: str,
-    persist_dir: str = settings.chroma_persist_directory,
 ) -> int:
     """Delete all chunks for a single source (file name); returns the count removed."""
-    collection = _get_chroma_collection(persist_dir)
+    collection = _get_chroma_collection()
     result = collection.delete(where={"source": source})
     deleted = int(result.get("deleted", 0))
     logger.info("Purged %d chunk(s) for source %s", deleted, source)

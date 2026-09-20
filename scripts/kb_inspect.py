@@ -13,7 +13,6 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.config import settings  # noqa: E402
 from app.rag.pipeline import list_knowledge_base, purge_source  # noqa: E402
 
 
@@ -42,13 +41,11 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    persist_dir = settings.chroma_persist_directory
-
     if args.purge:
-        deleted = purge_source(args.purge, persist_dir=persist_dir)
+        deleted = purge_source(args.purge)
         print(f"Purged {deleted} chunk(s) for source: {args.purge}")
     else:
-        print_summary(list_knowledge_base(persist_dir=persist_dir))
+        print_summary(list_knowledge_base())
 
 
 if __name__ == "__main__":

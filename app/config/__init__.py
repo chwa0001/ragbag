@@ -20,8 +20,9 @@ class Settings(BaseSettings):
     ollama_llm: str = "gemma4:26b-mlx"
     ollama_embedding_model: str = "qwen3-embedding:8b"
 
-    # ChromaDB configuration
-    chroma_persist_directory: str = "chroma_db"
+    # ChromaDB server configuration
+    chroma_host: str = "localhost"
+    chroma_port: int = 8000
 
     # Document ingestion
     data_directory: str = "data"
@@ -110,5 +111,5 @@ logger.info(
     "Settings loaded: LLM=%s, Embedding=%s, ChromaDB=%s",
     settings.ollama_llm,
     settings.ollama_embedding_model,
-    settings.chroma_persist_directory,
+    f"{settings.chroma_host}:{settings.chroma_port}",
 )

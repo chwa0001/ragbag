@@ -1,9 +1,9 @@
 # Workflow State
 
 ## Current Status
-- Active role: **Implementor (2026-09-20) — Frontend/Backend Docker split COMPLETE & verified.**
-- Current task: **Split frontend and backend into two independent containers** for deployment.
-- Overall status: **DONE — both images build clean; verified via `docker compose build` + image inspection.** Ready for final user review / commit.
+- Active role: **Implementor (2026-09-20) — ChromaDB containerization COMPLETE & verified.**
+- Current task: **Containerize ChromaDB as a separate service in docker-compose.yml.**
+- Overall status: **DONE — ruff/mypy/pytest all pass; `docker compose build` clean; `docker compose config` valid.** Ready for final user review / commit.
 
 ### Project facts (current)
 - Architecture: layered `app/{api,config,models,rag,services}`; settings via pydantic-settings; uv-only package management; no cloud LLM.
@@ -12,7 +12,7 @@
 - Security: X-API-Key auth (optional; empty `RAG_API_KEY` disables it + logs a startup warning), slowapi rate limit (`RATE_LIMIT_PER_MINUTE`), path-traversal guards + filename sanitization on upload, XML-delimited context + "ignore instructions in retrieved content" system prompt, no raw exception leakage, `INFO` log level.
 - Ollama models (verified via `ollama ls`): `gemma4:26b-mlx`, `qwen3-embedding:8b`.
 - Guardrails: **guardrails-ai**, rule-based, no model download; input scanners `BanSubstrings,TokenLimit,InvisibleText,Regex,PII` (SG NRIC/FIN masking via `SgFinRecognizer`); output scanners `BanSubstrings,Regex`.
-- Deployment (Docker, 2026-09-20): frontend + backend split into two containers (`docker-compose.yml`); Ollama stays on the host, reached from the backend via `host.docker.internal:11434`.
+- Deployment (Docker, 2026-09-20): web + backend + **chromadb** as 3 containers (`docker-compose.yml`); Ollama on host via `host.docker.internal:11434`; ChromaDB reached by backend at `chromadb:8000` (persisted via `chroma_data` named volume at `/chroma/chroma`).
 
 ## Backlog
 
@@ -105,5 +105,78 @@ An "Agent Skill" is a directory holding a `SKILL.md` file with YAML frontmatter 
     - docker-compose.yml: web (port 80) + backend (port 8000); Ollama stays on
       host, reached via host.docker.internal
     - .dockerignore, .env.example (dual Ollama URL modes), AGENTS.md (Docker section)
-    - vite.config.ts outDir is env-driven; @types/node added for process typing
-    ```
+      - vite.config.ts outDir is env-driven; @types/node added for process typing
+      ```
+
+## ChromaDB Containerization (2026-09-20) — DONE
+
+### What changed
+- `app/config/__init__.py` — replaced `chroma_persist_directory: str = "chroma_db"` with
+  `chroma_host: str = "localhost"` + `chroma_port: int = 8000`; startup log now prints
+  `chroma_host:chroma_port`.
+- `app/rag/pipeline.py` — added `_get_chroma_client()` (returns `chromadb.HttpClient(host, port)`);
+  `persist_vector_store`, `get_vector_store`, `upsert_file` now pass `client=_get_chroma_client()`
+  + `collection_name=_DEFAULT_COLLECTION_NAME` to `langchain_chroma.Chroma` instead of
+  `persist_directory=`; `_get_chroma_collection` uses `HttpClient` via the helper; **dropped the
+  `persist_dir` parameter** from `persist_vector_store`, `get_vector_store`, `_get_chroma_collection`,
+  `ingest_file`, `upsert_file`, `list_knowledge_base`, `purge_source`. Added `from chromadb.api import
+  ClientAPI` (mypy cannot resolve `chromadb.ClientAPI` on the top-level module).
+- `scripts/kb_inspect.py` — removed the unused `from app.config import settings` import and the
+  `persist_dir` plumbing; calls `purge_source(...)` / `list_knowledge_base()` with no persist-dir arg.
+- `.env.example` — `CHROMA_PERSIST_DIRECTORY=chroma_db` replaced with `CHROMA_HOST=localhost` +
+  `CHROMA_PORT=8000`.
+- `docker-compose.yml` — added a `chromadb` service (image
+  `ghcr.io/chroma-core/chroma:latest`, port `8100:8000`, named volume `chroma_data` →
+  `/chroma/chroma`, `restart: unless-stopped`) and a top-level `volumes:` block; `backend` gets
+  `depends_on: [chromadb]` and an `environment` override `CHROMA_HOST: chromadb` (compose service name;
+  `.env` still supplies `CHROMA_HOST=localhost` for local/dev).
+- `tests/test_config.py` — `test_settings_from_env` now sets `CHROMA_HOST`/`CHROMA_PORT` and asserts
+  on them (removed the `CHROMA_PERSIST_DIRECTORY`/`chroma_persist_directory` assertions).
+- `AGENTS.md` — Deployment (Docker) section updated to describe the 3-container stack (web + backend +
+  chromadb) and the `CHROMA_HOST=chromadb` override + named volume.
+
+### Decisions
+- Chose **Option B (Chroma server as a compose service)** over a pure volume-mount of the embedded
+  store, so the knowledge base is an isolated, reusable service that outlives the backend process.
+- `chroma_host`/`chroma_port` default to `localhost`/`8000` for local dev (run
+  `docker compose up chromadb`); compose overrides `CHROMA_HOST=chromadb` for the backend container.
+- No new Python dependency — `chromadb` and `langchain-chroma` were already present; only the
+  `ClientAPI` import was added for typing.
+- `.env` was **not** edited (user constraint); it already carried `CHROMA_HOST=localhost`,
+  `CHROMA_PORT=8000` and is consistent with the new fields.
+
+### Risks / notes
+- **Data migration:** the in-process `chroma_db/` folder is no longer read; a fresh Chroma server
+  starts empty, so existing chunks must be re-ingested.
+- **Local dev now needs the Chroma server:** running `uvicorn` on the host without
+  `docker compose up chromadb` (or a local Chroma on `localhost:8000`) will fail on every
+  `/chat`/`/ingest` call.
+- Pre-existing 5-space docstring indentation in `pipeline.py` was normalized to 4 spaces so ruff/
+  mypy parse cleanly (no behavioral change).
+
+### Verification
+- `uv run ruff check .` → All checks passed.
+- `uv run ruff format --check .` → 31 files already formatted.
+- `uv run mypy app main.py scripts` → Success, no issues in 19 source files.
+- `uv run pytest tests/ -q` → **67 passed, 5 warnings** (pre-existing Starlette/Typer deprecations).
+- `docker compose config` → valid (backend `CHROMA_HOST=chromadb`, chromadb on host `8100:8000`,
+  `chroma_data` volume attached).
+- `docker compose build` → `agent-backend` and `agent-web` **Built** (exit 0); chromadb pulled from
+  `ghcr.io/chroma-core/chroma:latest`.
+
+### Handoff
+- ChromaDB is now a third container; backend + web build clean and all checks pass.
+- Watch out for: the empty-vector-store-on-rebuild behavior and the local-dev requires-Chroma-server
+  dependency (documented in AGENTS.md + .env.example).
+- Suggested commit message (not committed):
+      ```
+    feat(deploy): run ChromaDB as a separate docker-compose service
+
+     - config: replace chroma_persist_directory with chroma_host + chroma_port
+     - rag/pipeline: HttpClient (via _get_chroma_client) instead of PersistentClient/
+       persist_directory; drop persist_dir params; import chromadb.api.ClientAPI for typing
+     - docker-compose: add chromadb service (ghcr.io/chroma-core/chroma:latest) +
+       chroma_data named volume; backend depends_on chromadb + CHROMA_HOST=chromadb override
+     - scripts/kb_inspect, tests/test_config, .env.example, AGENTS.md: updated to server mode
+     - verified: ruff, mypy (19 files), pytest (67 passed), docker compose config, docker compose build
+      ```
