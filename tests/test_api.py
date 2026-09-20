@@ -345,3 +345,100 @@ def test_knowledge_base_unauthorized():
         assert resp.status_code == 401
     finally:
         settings.rag_api_key = original
+
+
+@pytest.fixture
+def temp_skills_dir(tmp_path):
+    """Point the app at a temporary skills directory for skill endpoints."""
+    original = settings.skills_directory
+    settings.skills_directory = str(tmp_path)
+    yield tmp_path
+    settings.skills_directory = original
+
+
+def test_create_skill_success(api_key_header, temp_skills_dir):
+    """POST /skills with a valid payload should return 201 and persist the file."""
+    resp = client.post(
+        "/api/v1/skills",
+        json={
+            "name": "code-reviewer",
+            "description": "Reviews code for quality",
+            "body": "Check for off-by-one bugs.",
+            "license": "MIT",
+        },
+        headers=api_key_header,
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["name"] == "code-reviewer"
+    assert data["body"] == "Check for off-by-one bugs."
+    assert (temp_skills_dir / "code-reviewer" / "SKILL.md").is_file()
+
+
+def test_create_skill_invalid_name(api_key_header, temp_skills_dir):
+    """POST /skills with an invalid name should return 400."""
+    resp = client.post(
+        "/api/v1/skills",
+        json={"name": "Invalid Name", "description": "x"},
+        headers=api_key_header,
+    )
+    assert resp.status_code == 400
+    assert "name" in resp.json()["detail"].lower()
+
+
+def test_list_skills(api_key_header, temp_skills_dir):
+    """GET /skills should return saved skills sorted by name."""
+    client.post(
+        "/api/v1/skills",
+        json={"name": "zeta", "description": "z"},
+        headers=api_key_header,
+    )
+    client.post(
+        "/api/v1/skills",
+        json={"name": "alpha", "description": "a"},
+        headers=api_key_header,
+    )
+    resp = client.get("/api/v1/skills", headers=api_key_header)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total"] == 2
+    assert [s["name"] for s in data["skills"]] == ["alpha", "zeta"]
+
+
+def test_get_skill_detail(api_key_header, temp_skills_dir):
+    """GET /skills/{name} should return the full skill detail."""
+    client.post(
+        "/api/v1/skills",
+        json={"name": "reviewer", "description": "d", "body": "do things"},
+        headers=api_key_header,
+    )
+    resp = client.get("/api/v1/skills/reviewer", headers=api_key_header)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["name"] == "reviewer"
+    assert data["body"] == "do things"
+
+
+def test_get_skill_not_found(api_key_header, temp_skills_dir):
+    """GET /skills/{name} for a missing skill should return 404."""
+    resp = client.get("/api/v1/skills/missing", headers=api_key_header)
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "Skill not found."
+
+
+def test_skills_endpoint_unauthorized():
+    """Skills endpoints with a wrong API key should return 401."""
+    original = settings.rag_api_key
+    settings.rag_api_key = "secret"
+    try:
+        assert client.get("/api/v1/skills", headers={"X-API-Key": "wrong"}).status_code == 401
+        assert (
+            client.post(
+                "/api/v1/skills",
+                json={"name": "x", "description": "y"},
+                headers={"X-API-Key": "wrong"},
+            ).status_code
+            == 401
+        )
+    finally:
+        settings.rag_api_key = original

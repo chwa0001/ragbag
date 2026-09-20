@@ -371,3 +371,12 @@ When uncertain:
 3. Choose the simplest maintainable solution.
 
 Always prefer local-first, production-ready, and maintainable implementations.
+
+## IMPORTANT
+
+### Python indentation and docstrings
+- Use exactly 4 spaces per Python indentation level. Never use 5 or more spaces for one level.
+- Class docstrings must align with other statements directly inside the class.
+- Do not add an extra leading space before comments, docstrings, decorators, fields, or method definitions.
+- Preserve the indentation style of the surrounding code.
+- After editing Python files, run the project's formatter and inspect the final diff for accidental whitespace changes.

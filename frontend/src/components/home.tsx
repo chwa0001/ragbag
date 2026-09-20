@@ -13,8 +13,10 @@ import {
 import SendIcon from '@mui/icons-material/Send';
 import MessageBubble from './MessageBubble';
 import KnowledgeBasePanel from './KnowledgeBasePanel';
+import SkillsPanel from './SkillsPanel';
 import { useChat } from '../hooks/useChat';
 import { useKnowledgeBase } from '../hooks/useKnowledgeBase';
+import { useSkills } from '../hooks/useSkills';
 import type { Message } from '../types';
 
 export default function Chat() {
@@ -31,6 +33,7 @@ export default function Chat() {
   } = useChat();
 
   const kb = useKnowledgeBase();
+  const skills = useSkills();
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -48,10 +51,11 @@ export default function Chat() {
         }
       });
 
-  const error = chatError || kb.error;
+  const error = chatError || kb.error || skills.error;
   const clearErrorAll = () => {
     clearError();
     kb.setError(null);
+    skills.setError(null);
     };
 
   return (
@@ -61,28 +65,40 @@ export default function Chat() {
             <Typography variant="h6" sx={{ fontWeight: 600 }}>
               My Assistant
             </Typography>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Tooltip title="Upload a PDF or Markdown document to the knowledge base">
-                <span>
-                  <Button
-                   variant="outlined"
-                   size="small"
-                   disabled={kb.uploading}
-                   onClick={kb.openDrawer}
-                   startIcon={
-                     kb.uploading ? (
-                       <CircularProgress size={14} sx={{ color: '#fff' }} />
-                     ) : (
-                       <SendIcon/>
-                     )
-                   }
-                   sx={{ borderRadius: 3, color: 'text.primary' }}
-                 >
-                   {kb.uploadFileName ? `Uploading ${kb.uploadFileName}...` : 'Upload'}
-                 </Button>
-                </span>
-              </Tooltip>
-            </Box>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Tooltip title="View and save Agent Skills (stored as SKILL.md)">
+                  <span>
+                    <Button
+                    variant="outlined"
+                    size="small"
+                    onClick={skills.openDrawer}
+                    sx={{ borderRadius: 3, color: 'text.primary' }}
+                   >
+                    Skills
+                   </Button>
+                  </span>
+                </Tooltip>
+                <Tooltip title="Upload a PDF or Markdown document to the knowledge base">
+                  <span>
+                    <Button
+                    variant="outlined"
+                    size="small"
+                    disabled={kb.uploading}
+                    onClick={kb.openDrawer}
+                    startIcon={
+                      kb.uploading ? (
+                         <CircularProgress size={14} sx={{ color: '#fff' }} />
+                       ) : (
+                         <SendIcon/>
+                       )
+                    }
+                    sx={{ borderRadius: 3, color: 'text.primary' }}
+                   >
+                    {kb.uploadFileName ? `Uploading ${kb.uploadFileName}...` : 'Upload'}
+                   </Button>
+                  </span>
+                </Tooltip>
+              </Box>
           </Box>
         </Paper>
 
@@ -141,16 +157,30 @@ export default function Chat() {
           </Box>
         </Paper>
 
-        <KnowledgeBasePanel
-          open={kb.open}
-          loading={kb.loading}
-          error={kb.error}
-          data={kb.data}
-          onClose={kb.closeDrawer}
-          onUpload={handleUpload}
-        />
+          <KnowledgeBasePanel
+           open={kb.open}
+           loading={kb.loading}
+           error={kb.error}
+           data={kb.data}
+           onClose={kb.closeDrawer}
+           onUpload={handleUpload}
+          />
 
-         <Snackbar open={!!error} autoHideDuration={5000} onClose={clearErrorAll}>
+          <SkillsPanel
+           open={skills.open}
+           loading={skills.loading}
+           error={skills.error}
+           skills={skills.skills}
+           submitting={skills.submitting}
+           viewing={skills.viewing}
+           viewingLoading={skills.viewingLoading}
+           onClose={skills.closeDrawer}
+           onView={skills.viewSkill}
+           onClearViewing={skills.clearViewing}
+           onAdd={skills.addSkill}
+          />
+
+          <Snackbar open={!!error} autoHideDuration={5000} onClose={clearErrorAll}>
            <Alert severity="error" onClose={clearErrorAll}>
              {error}
            </Alert>

@@ -25,4 +25,28 @@ export interface KnowledgeBase {
   sources: Array<{ source: string; chunks: number }>;
 }
 
+export interface SkillSummary {
+  name: string;
+  description: string;
+  license?: string | null;
+  compatibility?: string | null;
+}
+
+export interface SkillDetail extends SkillSummary {
+  body: string;
+}
+
+export interface SkillCreate {
+  name: string;
+  description: string;
+  body?: string;
+  license?: string | null;
+  compatibility?: string | null;
+}
+
+export interface SkillList {
+  total: number;
+  skills: SkillSummary[];
+}
+
 export const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';

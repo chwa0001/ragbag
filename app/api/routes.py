@@ -18,11 +18,17 @@ from app.models.chat import (
     KnowledgeBaseResponse,
     SourceSummary,
 )
+from app.models.skill import (
+    SkillCreate,
+    SkillDetail,
+    SkillListResponse,
+)
 from app.services.rag_service import (
     answer_question_stream,
     ingest_single_file,
     knowledge_base_summary,
 )
+from app.services.skill_service import get_skill, list_skills, save_skill
 
 logger = logging.getLogger(__name__)
 
@@ -157,3 +163,56 @@ async def knowledge_base(request: Request) -> KnowledgeBaseResponse:
         source_count=int(summary.get("source_count", 0)),
         sources=sources,
     )
+
+
+@router.post(
+    "/skills",
+    response_model=SkillDetail,
+    status_code=201,
+    summary="Save an Agent Skill (stored as SKILL.md under the skills directory)",
+    dependencies=[Depends(verify_api_key)],
+    tags=["skills"],
+)
+@limiter.limit(lambda: f"{settings.rate_limit_per_minute}/minute")
+async def create_skill(request: Request, payload: SkillCreate) -> SkillDetail:
+    """Validate the payload and persist the skill as ``<name>/SKILL.md``.
+
+    The skill name must follow the Agent Skills spec (1-64 lowercase alnum +
+    single hyphens). An existing skill with the same name is overwritten.
+    """
+    try:
+        return save_skill(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        logger.error("Error saving skill", exc_info=True)
+        raise HTTPException(status_code=500, detail="An internal error occurred.")
+
+
+@router.get(
+    "/skills",
+    response_model=SkillListResponse,
+    summary="List all saved Agent Skills",
+    dependencies=[Depends(verify_api_key)],
+    tags=["skills"],
+)
+@limiter.limit(lambda: f"{settings.rate_limit_per_minute}/minute")
+async def list_skills_route(request: Request) -> SkillListResponse:
+    """Return the metadata (name + description) of every saved skill."""
+    return list_skills()
+
+
+@router.get(
+    "/skills/{name}",
+    response_model=SkillDetail,
+    summary="Get a saved Agent Skill by name (frontmatter + body)",
+    dependencies=[Depends(verify_api_key)],
+    tags=["skills"],
+)
+@limiter.limit(lambda: f"{settings.rate_limit_per_minute}/minute")
+async def get_skill_route(request: Request, name: str) -> SkillDetail:
+    """Return the full detail of a saved skill, or 404 if it does not exist."""
+    skill = get_skill(name)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="Skill not found.")
+    return skill

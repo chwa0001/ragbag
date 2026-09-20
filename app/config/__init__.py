@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     chunk_size: int = 1000
     chunk_overlap: int = 200
 
+    # Agent skills — directory (under/alongside the data dir) where SKILL.md
+    # files are stored, one subdirectory per skill.
+    skills_directory: str = "data/skills"
+
     # Logging configuration
     log_level: str = "INFO"
 
