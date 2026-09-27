@@ -147,9 +147,14 @@ def search_vector_store(
     vector_store: Chroma,
     query: str,
     k: int = 4,
+    filter: dict[str, Any] | None = None,  # noqa: A002 - mirror Chroma's metadata where-filter
 ) -> list[Document]:
-    """Search the vector store for relevant documents, attaching similarity scores."""
-    results = vector_store.similarity_search_with_relevance_scores(query, k=k)
+    """Search the vector store for relevant documents, attaching similarity scores.
+
+    When ``filter`` is given, only chunks matching the ChromaDB where-filter
+    (e.g. ``{"space_id": "1"}``) are returned, scoping retrieval to a space.
+    """
+    results = vector_store.similarity_search_with_relevance_scores(query, k=k, filter=filter)
     docs: list[Document] = []
     for doc, score in results:
         doc.metadata = {**doc.metadata, "score": float(score)}
@@ -164,11 +169,13 @@ def _get_chroma_collection() -> chromadb.Collection:
     return collection
 
 
-def load_file(path: Path) -> list[Document]:
+def load_file(path: Path, space_id: int) -> list[Document]:
     """Load a single PDF or Markdown file into Documents.
 
-    Each document carries a stable ``source`` (the file name) so the same file
-    can be re-ingested without creating duplicate chunks.
+    Each document carries a stable, space-scoped ``source`` of the form
+    ``sp_<space_id>/<filename>`` so the same file can be re-ingested without
+    creating duplicate chunks and a same-named file in another space does not
+    collide in the vector store.
     """
     suffix = path.suffix.lower()
     if suffix == ".pdf":
@@ -179,21 +186,28 @@ def load_file(path: Path) -> list[Document]:
     else:
         raise ValueError(f"Unsupported file type: {suffix}")
 
-    # Stamp the stable source key onto every page/chunk.
+    # Stamp the space-scoped, stable source key + the raw space_id onto every
+    # page/chunk. The space_id metadata lets retrieval filter chunks by space:
+    # ChromaDB 1.5.x only supports exact-match where-filters, so we match the
+    # scalar space_id rather than prefix-matching the source string.
+    source = f"sp_{space_id}/{path.name}"
     for doc in docs:
-        doc.metadata = {**doc.metadata, "source": path.name}
+        doc.metadata = {**doc.metadata, "source": source, "space_id": str(space_id)}
     return docs
 
 
 def ingest_file(
     path: Path,
+    space_id: int,
 ) -> dict[str, str | int]:
-    """Load, chunk, and idempotently store a single file.
+    """Load, chunk, and idempotently store a single file into the given space.
 
     Returns a result dict with ``status``, ``documents_loaded``, ``chunks_created``
-    and ``message``. Re-ingesting the same file replaces its previous chunks.
+    and ``message``. Re-ingesting the same file in the same space replaces its
+    previous chunks; the ChromaDB ``source`` is space-scoped, so a same-named
+    file in another space does not collide.
     """
-    docs = load_file(path)
+    docs = load_file(path, space_id)
     if not docs:
         return {"status": "error", "message": "No text could be extracted from the file."}
 
@@ -239,26 +253,41 @@ def upsert_file(
     logger.info("Upserted %d chunks across %d source(s)", len(chunks), len(sources))
 
 
-def list_knowledge_base() -> dict[str, Any]:
+def _strip_space_prefix(key: str) -> str:
+    """Strip a leading ``sp_<id>/`` from a source string for display.
+
+    Retrieval and KB listing store the source as ``sp_<space_id>/<filename>``;
+    the per-space view should surface just the file name (e.g. ``notes.md``).
+    """
+    if key.startswith("sp_") and "/" in key:
+        return key.split("/", 1)[1]
+    return key
+
+
+def list_knowledge_base(space_id: int | None = None) -> dict[str, Any]:
     """Summarize what is stored in the vector database.
 
     Reports the total number of chunks and a per-source breakdown (file name ->
     chunk count), so callers can inspect the knowledge base without the LLM.
+    When ``space_id`` is given, only that space's chunks are counted and the
+    ``sp_<id>/`` source prefix is stripped for display.
     """
     collection = _get_chroma_collection()
-    total = collection.count()
+    where: dict[str, Any] | None = {"space_id": str(space_id)} if space_id is not None else None
     per_source: dict[str, int] = defaultdict(int)
+    total = 0
     offset = 0
     batch = 1000
     while True:
-        result = collection.get(limit=batch, offset=offset, include=["metadatas"])
+        result = collection.get(limit=batch, offset=offset, where=where, include=["metadatas"])
         metadatas = result.get("metadatas") or []
         for meta in metadatas:
             source = (meta or {}).get("source", "unknown")
-            per_source[str(source)] += 1
+            per_source[_strip_space_prefix(str(source))] += 1
         fetched = len(metadatas)
+        total += fetched
         offset += fetched
-        if fetched < batch or offset >= total:
+        if fetched < batch:
             break
     sources = [
         {"source": name, "chunks": count}

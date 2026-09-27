@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     # files are stored, one subdirectory per skill.
     skills_directory: str = "data/skills"
 
+    # Database (SQLAlchemy async). Default is SQLite for local/dev/test.
+    # Docker override (docker-compose.yml): postgresql+asyncpg://...
+    database_url: str = "sqlite+aiosqlite:///./data/agent.db"
+
     # Logging configuration
     log_level: str = "INFO"
 

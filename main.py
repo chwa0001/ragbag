@@ -1,6 +1,8 @@
 """FastAPI application entry point."""
 
 import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, status
@@ -13,6 +15,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from app.api.rate_limit import limiter
 from app.api.routes import router
 from app.config import settings
+from app.db.session import init_db
 
 BUILD_DIR = Path(__file__).parent / "backend" / "build"
 
@@ -22,10 +25,19 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    """Initialize the database schema on startup."""
+    await init_db()
+    yield
+
+
 app = FastAPI(
     title="Scan2Plan RAG Chatbot",
     description="A local RAG chatbot powered by Ollama, LangChain, and ChromaDB",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.state.limiter = limiter

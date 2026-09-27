@@ -14,14 +14,19 @@ import SendIcon from '@mui/icons-material/Send';
 import MessageBubble from './MessageBubble';
 import KnowledgeBasePanel from './KnowledgeBasePanel';
 import SkillsPanel from './SkillsPanel';
+import SpaceSelector from './SpaceSelector';
 import { useChat } from '../hooks/useChat';
 import { useKnowledgeBase } from '../hooks/useKnowledgeBase';
 import { useSkills } from '../hooks/useSkills';
+import { useSpaces } from '../hooks/useSpaces';
 import type { Message } from '../types';
 
 export default function Chat() {
   const [input, setInput] = useState('');
+  const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const spaces = useSpaces();
 
   const {
     messages,
@@ -30,33 +35,52 @@ export default function Chat() {
     sendMessage,
     addMessage,
     clearError,
-  } = useChat();
+   } = useChat();
 
   const kb = useKnowledgeBase();
   const skills = useSkills();
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+   }, [messages]);
 
-  const handleUpload = (file: File) =>
-    kb.upload(file).then((result) => {
+  useEffect(() => {
+    if (selectedSpaceId == null && spaces.spaces.length > 0) {
+      setSelectedSpaceId(spaces.spaces[0].id);
+     }
+   }, [spaces.spaces, selectedSpaceId]);
+
+  const handleUpload = (file: File, spaceId: number | null) =>
+    kb.upload(file, spaceId).then((result) => {
       if (result.ok) {
+        void kb.refresh(spaceId);
         addMessage({
           role: 'assistant',
           content:
-           `Uploaded "${result.fileName}" and ingested it into the knowledge base ` +
+            `Uploaded "${result.fileName}" into space "${
+                spaces.spaces.find((s) => s.id === spaceId)?.name ?? 'the selected space'
+            }" ` +
            `(documents: ${result.documentsLoaded}, chunks: ${result.chunksCreated}).`,
           });
-        }
-      });
+         }
+       });
 
-  const error = chatError || kb.error || skills.error;
+  const handleSend = () => {
+    if (selectedSpaceId == null) {
+      spaces.setError('Select a space before asking a question.');
+      return;
+      }
+    void sendMessage(input, selectedSpaceId);
+    setInput('');
+   };
+
+  const error = chatError || kb.error || skills.error || spaces.error;
   const clearErrorAll = () => {
     clearError();
     kb.setError(null);
     skills.setError(null);
-    };
+    spaces.setError(null);
+     };
 
   return (
       <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
@@ -65,26 +89,34 @@ export default function Chat() {
             <Typography variant="h6" sx={{ fontWeight: 600 }}>
               My Assistant
             </Typography>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Tooltip title="View and save Agent Skills (stored as SKILL.md)">
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <SpaceSelector
+                   spaces={spaces.spaces}
+                   selectedId={selectedSpaceId}
+                   loading={spaces.loading}
+                   submitting={spaces.submitting}
+                   onSelect={(id) => setSelectedSpaceId(id)}
+                   onCreate={(name, description) => spaces.createSpace({ name, description })}
+                  />
+                  <Tooltip title="View and save Agent Skills (stored as SKILL.md)">
                   <span>
-                    <Button
-                    variant="outlined"
-                    size="small"
-                    onClick={skills.openDrawer}
-                    sx={{ borderRadius: 3, color: 'text.primary' }}
-                   >
+                      <Button
+                     variant="outlined"
+                     size="small"
+                     onClick={() => skills.openDrawer(selectedSpaceId)}
+                     sx={{ borderRadius: 3, color: 'text.primary' }}
+                     >
                     Skills
-                   </Button>
+                    </Button>
                   </span>
                 </Tooltip>
                 <Tooltip title="Upload a PDF or Markdown document to the knowledge base">
                   <span>
-                    <Button
-                    variant="outlined"
-                    size="small"
-                    disabled={kb.uploading}
-                    onClick={kb.openDrawer}
+                      <Button
+                     variant="outlined"
+                     size="small"
+                     disabled={kb.uploading}
+                     onClick={() => kb.openDrawer(selectedSpaceId)}
                     startIcon={
                       kb.uploading ? (
                          <CircularProgress size={14} sx={{ color: '#fff' }} />
@@ -123,25 +155,21 @@ export default function Chat() {
              multiline
              maxRows={4}
              placeholder="Type your question..."
-             value={input}
-             onChange={(e) => setInput(e.target.value)}
-             onKeyDown={(e) => {
-               if (e.key === 'Enter' && !e.shiftKey) {
-                 e.preventDefault();
-                 void sendMessage(input);
-                 setInput('');
-               }
-             }}
-             disabled={loading || kb.uploading}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSend();
+                 }
+               }}
+              disabled={loading || kb.uploading}
               sx={{ '& .MuiInputBase-root': { borderRadius: 3, bgcolor: 'background.paper', color: 'text.primary' } }}
             />
             <Button
-             variant="contained"
-             onClick={() => {
-               void sendMessage(input);
-               setInput('');
-             }}
-             disabled={loading || kb.uploading || !input.trim()}
+              variant="contained"
+              onClick={handleSend}
+              disabled={loading || kb.uploading || !input.trim() || selectedSpaceId == null}
              sx={{
                borderRadius: 3,
                minWidth: 48,
@@ -157,28 +185,30 @@ export default function Chat() {
           </Box>
         </Paper>
 
-          <KnowledgeBasePanel
-           open={kb.open}
-           loading={kb.loading}
-           error={kb.error}
-           data={kb.data}
-           onClose={kb.closeDrawer}
-           onUpload={handleUpload}
-          />
+            <KnowledgeBasePanel
+            open={kb.open}
+            loading={kb.loading}
+            error={kb.error}
+            data={kb.data}
+            onClose={kb.closeDrawer}
+            onUpload={handleUpload}
+            spaceId={selectedSpaceId}
+            />
 
-          <SkillsPanel
-           open={skills.open}
-           loading={skills.loading}
-           error={skills.error}
-           skills={skills.skills}
-           submitting={skills.submitting}
-           viewing={skills.viewing}
-           viewingLoading={skills.viewingLoading}
-           onClose={skills.closeDrawer}
-           onView={skills.viewSkill}
-           onClearViewing={skills.clearViewing}
-           onAdd={skills.addSkill}
-          />
+            <SkillsPanel
+            open={skills.open}
+            loading={skills.loading}
+            error={skills.error}
+            skills={skills.skills}
+            submitting={skills.submitting}
+            viewing={skills.viewing}
+            viewingLoading={skills.viewingLoading}
+            onClose={skills.closeDrawer}
+            onView={skills.viewSkill}
+            onClearViewing={skills.clearViewing}
+            onAdd={skills.addSkill}
+            spaceId={selectedSpaceId}
+            />
 
           <Snackbar open={!!error} autoHideDuration={5000} onClose={clearErrorAll}>
            <Alert severity="error" onClose={clearErrorAll}>

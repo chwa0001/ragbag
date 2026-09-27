@@ -44,23 +44,27 @@ def ingest_documents(
     }
 
 
-def ingest_single_file(path: Path) -> dict[str, str | int]:
+def ingest_single_file(path: Path, space_id: int) -> dict[str, str | int]:
     """Ingest a single uploaded file idempotently.
 
     Re-ingesting the same file replaces its previous chunks instead of
     duplicating them, so the knowledge base reflects the latest version.
     """
-    return ingest_file(path)
+    return ingest_file(path, space_id)
 
 
-def knowledge_base_summary() -> dict[str, Any]:
-    """Return a summary of what is stored in the vector database."""
-    return list_knowledge_base()
+def knowledge_base_summary(space_id: int | None = None) -> dict[str, Any]:
+    """Return a summary of what is stored in the vector database.
+
+    When ``space_id`` is given, only that space's chunks are summarized.
+    """
+    return list_knowledge_base(space_id)
 
 
 def answer_question(
     query: str,
     k: int = 4,
+    space_id: int | None = None,
 ) -> dict[str, Any]:
     """Answer a question using the RAG pipeline.
 
@@ -82,7 +86,7 @@ def answer_question(
         return {"answer": _store_error_message(exc), "sources": []}
 
     # Search for relevant documents (scores are attached to metadata)
-    docs = search_vector_store(vector_store, query, k=k)
+    docs = search_vector_store(vector_store, query, k=k, filter=_space_filter(space_id))
     sources = _format_sources(docs)
     context = _build_context(docs)
 
@@ -106,6 +110,7 @@ def answer_question(
 async def answer_question_stream(
     query: str,
     k: int = 4,
+    space_id: int | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream a RAG answer as NDJSON event dicts.
 
@@ -135,7 +140,7 @@ async def answer_question_stream(
         yield {"type": "done"}
         return
 
-    docs = search_vector_store(vector_store, query, k=k)
+    docs = search_vector_store(vector_store, query, k=k, filter=_space_filter(space_id))
     sources = _format_sources(docs)
     context = _build_context(docs)
 
@@ -171,6 +176,20 @@ async def answer_question_stream(
             yield {"type": "replace", "message": output_guard.message}
 
     yield {"type": "done"}
+
+
+def _space_filter(
+    space_id: int | None,
+) -> dict[str, Any] | None:
+    """Build a ChromaDB where-filter scoping retrieval to a single space.
+
+    ChromaDB 1.5.x only supports exact-match where-filters, so the scalar
+    ``space_id`` metadata (stamped as a string on every chunk) is matched
+    directly. Returns ``None`` to leave retrieval unscoped.
+    """
+    if space_id is None:
+        return None
+    return {"space_id": str(space_id)}
 
 
 def _extract_chunk(chunk: Any) -> str:

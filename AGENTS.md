@@ -101,30 +101,36 @@ Return source references together with responses.
 
 ## API Requirements
 
-Create a FastAPI backend.
+Create a FastAPI backend. All space-scoped endpoints **require** a `space_id`
+(query param for JSON routes, `Form` field for `POST /ingest`); a missing or
+invalid `space_id` is rejected with `422`. There is **no default-space fallback**
+— the old global (no-`space_id`) behaviour is deprecated.
 
-Required endpoint:
+Chat is streamed as NDJSON events (`x-ndjson`): the first event carries the
+source documents, followed by one event per token, then a terminal `done` event.
+Guardrail blocks and stream errors are surfaced in-band as `blocked`/`error`
+events (not HTTP 500s), since the 200 response has already begun streaming.
+
+Endpoints (all behind optional `X-API-Key` auth + the per-minute rate limit):
 
 ```http
-POST /chat
+POST /chat?space_id=            { "message": "..." }   → NDJSON stream
+POST /ingest? (multipart)       file + space_id          → IngestResponse
+GET  /knowledge-base?space_id=  → KnowledgeBaseResponse
+POST /skills?space_id=          SkillCreate              → 201 SkillDetail
+GET  /skills?space_id=          → SkillListResponse       (metadata list)
+GET  /skills/{name}?space_id=   → SkillDetail | 404
+POST /spaces                    SpaceCreate              → 201 SpaceDetail
+GET  /spaces                   → SpaceListResponse
+GET  /spaces/{id}             → SpaceDetail | 404
+DELETE /spaces/{id}           → 204 (hard-delete; audit log kept)
 ```
 
-Request:
-
-```json
-{
-  "message": "What is RAG?"
-}
-```
-
-Response:
-
-```json
-{
-  "answer": "...",
-  "sources": [...]
-}
-```
+On-disk layout is space-scoped: `documents` live under
+`<DATA_DIRECTORY>/spaces/<space_id>/documents/<filename>` and skills under
+`<DATA_DIRECTORY>/spaces/<space_id>/skills/<name>/SKILL.md`. ChromaDB chunks are
+stamped `source = sp_<space_id>/<filename>` (plus a scalar `space_id`
+metadata) to prevent cross-space collisions of same-named files.
 
 ---
 
@@ -136,6 +142,7 @@ Follow this structure whenever possible:
 app/
 ├── api/
 ├── config/
+├── db/
 ├── models/
 ├── rag/
 ├── services/
@@ -246,28 +253,46 @@ When state needs to be shared across components:
 
 ## Deployment (Docker)
 
-Frontend, backend, and ChromaDB ship as **three independent containers**,
-orchestrated by `docker-compose.yml`. Ollama runs on the host (not in compose);
-the backend container reaches it via `host.docker.internal:11434` (set in
-compose as `OLLAMA_BASE_URL`), with `extra_hosts: host-gateway`. ChromaDB runs
-as a sibling service (`chromadb`); the backend reaches it at
+Frontend, backend, ChromaDB, and the Postgres DB ship as **four independent
+containers**, orchestrated by `docker-compose.yml`. Ollama runs on the host (not
+in compose); the backend container reaches it via `host.docker.internal:11434`
+(set in compose as `OLLAMA_BASE_URL`), with `extra_hosts: host-gateway`.
+ChromaDB runs as a sibling service (`chromadb`); the backend reaches it at
 `chromadb:8000` via `CHROMA_HOST=chromadb` (compose override of the
-`CHROMA_HOST=localhost` default in `.env`).
+`CHROMA_HOST=localhost` default in `.env`). The Postgres DB runs as a sibling
+service (`db`); the backend reaches it via
+`DATABASE_URL=postgresql+asyncpg://agent:agent@db:5432/agent` (compose override of
+the SQLite default in `.env`).
 
 - `Dockerfile.backend` — `python:3.12-slim` + `uv` (`uv sync --frozen --no-dev`),
   serves only the FastAPI API on `0.0.0.0:8000` (`uvicorn main:app`).
 - `Dockerfile.frontend` — multi-stage `node:22-alpine` build (with `VITE_OUT_DIR=/app/dist`) → `nginx:alpine` serving the SPA + reverse-proxying `/api/` to `backend:8000` (see `nginx.conf`).
 - **`chromadb` service** — image `ghcr.io/chroma-core/chroma:latest`, port
-  `8100:8000` (host:server), named volume `chroma_data` mounted at
-  `/chroma/chroma` so the knowledge base persists across rebuilds.
+    `8100:8000` (host:server); data persisted via a **local bind mount**
+    `./shared_volumes/chroma_db:/chroma/chroma` (the `shared_volumes/chroma_db/`
+   folder is gitignored).
+- **`db` service** — image `postgres:16`, `POSTGRES_USER/PASSWORD/DB=agent`,
+   port `5432:5432`; data persisted via a **local bind mount**
+    `./shared_volumes/pg_data:/var/lib/postgresql/data` (the
+   `shared_volumes/pg_data/` folder is gitignored).
+    (Postgres runs as uid 999 — if the host-owned `shared_volumes/pg_data/`
+   causes first-boot permission errors, run `chown 999:999
+   shared_volumes/pg_data` or `chmod 777 shared_volumes/pg_data`.)
+- **`backend` data mount** — documents *and* saved skills are space-scoped under
+    `<DATA_DIRECTORY>/spaces/<space_id>/...` (see `app/services/skill_service.py`
+    and the on-disk layout above). In compose the backend mounts
+    `./shared_volumes/data:/data` and sets `DATA_DIRECTORY=/data`, so this
+    content also persists into the shared volume folder (gitignored, kept via
+   `.gitkeep`).
 - `docker-compose.yml` — `web` (port 80), `backend` (port 8000, `depends_on:
-  chromadb`), `chromadb` (port 8100); `.env` is loaded into the backend.
-  `main.py`'s static-fallback code is retained (harmless, guarded) so local
-  `uvicorn`-only runs still serve the UI, but in container mode nginx owns
-  static serving.
-- Build/verify: `docker compose build`; runtime: `docker compose up --build` →
-  app at `http://localhost`, API at `http://localhost:8000`, ChromaDB at
-  `http://localhost:8100`.
+  chromadb` + `db`), `chromadb` (port 8100), `db` (port 5432); `.env` is loaded
+  into the backend. `main.py`'s static-fallback code is retained (harmless,
+  guarded) so local `uvicorn`-only runs still serve the UI, but in container
+  mode nginx owns static serving.
+- Build/verify: `docker compose config` (validate) + `docker compose build`;
+  runtime: `docker compose up --build` → app at `http://localhost`, API at
+   `http://localhost:8000`, ChromaDB at `http://localhost:8100`, Postgres at
+   `http://localhost:5432`.
 
 ---
 
@@ -401,9 +426,33 @@ Always prefer local-first, production-ready, and maintainable implementations.
 
 ## IMPORTANT
 
-### Python indentation and docstrings
-- Use exactly 4 spaces per Python indentation level. Never use 5 or more spaces for one level.
-- Class docstrings must align with other statements directly inside the class.
-- Do not add an extra leading space before comments, docstrings, decorators, fields, or method definitions.
-- Preserve the indentation style of the surrounding code.
-- After editing Python files, run the project's formatter and inspect the final diff for accidental whitespace changes.
+### Python indentation: mandatory
+
+These rules take precedence over preserving surrounding formatting.
+
+1. Use exactly 4 ASCII spaces for each Python indentation level.
+2. Never infer indentation from visually rendered text, HTML, Markdown output, diffs, or chat transcripts. Inspect the actual source file.
+3. Never preserve invalid indentation from surrounding code. If surrounding indentation conflicts with this section, normalise the edited block to 4-space levels.
+4. Statements in the same suite must begin in the same column. This includes docstrings, comments, decorators, fields, and method definitions.
+5. A function docstring must be indented exactly one level, meaning 4 spaces relative to the `def`.
+6. Do not use tabs for Python indentation.
+7. Do not describe indentation by estimating the number of visible spaces. Verify it using tooling.
+8. Most of the time you will see extra space before ```"""``` only. Remove it will solve your identation problem.
+
+Correct:
+```python
+def say_hello(input:str) -> star:
+    """Take note the space before, 4 spaces
+    Take note the space before, 4 spaces
+    """
+    return 'hello'
+```
+
+Incorrect:
+```python
+def say_bye(input:str) -> star:
+     """Take note the space, 5 spaces, this is incorrect
+    Take note the space, this is 4 spaces
+    """
+    return 'bye'
+```

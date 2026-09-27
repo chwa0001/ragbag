@@ -24,9 +24,10 @@ interface SkillsPanelProps {
   viewing: SkillDetail | null;
   viewingLoading: boolean;
   onClose: () => void;
-  onView: (name: string) => void;
+  onView: (name: string, spaceId: number | null) => void;
   onClearViewing: () => void;
-  onAdd: (payload: SkillCreate) => Promise<boolean>;
+  onAdd: (payload: SkillCreate, spaceId: number | null) => Promise<boolean>;
+  spaceId: number | null;
 }
 
 interface FormState {
@@ -57,6 +58,7 @@ export default function SkillsPanel({
   onView,
   onClearViewing,
   onAdd,
+  spaceId,
 }: SkillsPanelProps) {
   const [addOpen, setAddOpen] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -74,7 +76,7 @@ export default function SkillsPanel({
       license: form.license.trim() || null,
       compatibility: form.compatibility.trim() || null,
     };
-    const ok = await onAdd(payload);
+    const ok = await onAdd(payload, spaceId);
     if (ok) {
       resetForm();
       setAddOpen(false);
@@ -128,7 +130,7 @@ export default function SkillsPanel({
                   cursor: 'pointer',
                   '&:hover': { bgcolor: 'action.hover' },
                  }}
-                onClick={() => onView(skill.name)}
+                 onClick={() => onView(skill.name, spaceId)}
                 >
                   <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
                     {skill.name}

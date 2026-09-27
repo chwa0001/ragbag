@@ -9,31 +9,57 @@ services:
       - backend
 
   backend:
-     build:
-       context: .
-       dockerfile: Dockerfile.backend
-     ports:
-        - "8000:8000"
-     env_file:
-        - .env
-     environment:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
         # Inside the container, "localhost" is the container itself, not the host.
         # Use host.docker.internal to reach Ollama running on the host.
-       OLLAMA_BASE_URL: http://host.docker.internal:11434
+        OLLAMA_BASE_URL: http://host.docker.internal:11434
         # The ChromaDB server is a sibling service, reached by its compose name.
-       CHROMA_HOST: chromadb
-     depends_on:
-        - chromadb
-     extra_hosts:
-         - "host.docker.internal:host-gateway"
+        CHROMA_HOST: chromadb
+        # The Postgres DB is a sibling service, reached by its compose name.
+        # Overrides the SQLite default from .env so the stack uses Postgres.
+        DATABASE_URL: postgresql+asyncpg://agent:agent@db:5432/agent
+        # Documents + skills live under <DATA_DIRECTORY>/spaces/<id>/...;
+        # persist them into the shared volume (mounted at /data in-container).
+        DATA_DIRECTORY: /data
+    volumes:
+        - ./shared_volumes/data:/data
+    depends_on:
+      chromadb:
+        condition: service_started
+      db:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   chromadb:
-     image: ghcr.io/chroma-core/chroma:latest
-     ports:
-        - "8100:8000"
-     volumes:
-        - chroma_data:/chroma/chroma
-     restart: unless-stopped
+    image: ghcr.io/chroma-core/chroma:latest
+    ports:
+      - "8100:8000"
+    volumes:
+        - ./shared_volumes/chroma_db:/chroma/chroma
+    restart: unless-stopped
 
-volumes:
-     chroma_data:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD: agent
+      POSTGRES_DB: agent
+    ports:
+      - "5432:5432"
+    volumes:
+        - ./shared_volumes/pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent -d agent"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped

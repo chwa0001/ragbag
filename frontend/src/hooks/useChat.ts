@@ -7,8 +7,9 @@ export function useChat() {
   const [error, setError] = useState<string | null>(null);
   const assistantIndexRef = useRef<number>(-1);
 
-  const sendMessage = useCallback(async (text: string) => {
-    if (!text.trim() || loading) return;
+  const sendMessage = useCallback(
+    async (text: string, spaceId: number | null) => {
+      if (!text.trim() || loading || spaceId == null) return;
 
     const userMessage: Message = { role: 'user', content: text.trim() };
     const assistantMessage: Message = { role: 'assistant', content: '' };
@@ -26,11 +27,14 @@ export function useChat() {
        );
 
     try {
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: userMessage.content }),
-       });
+      const response = await fetch(
+        `${API_BASE}/chat?space_id=${encodeURIComponent(spaceId)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: userMessage.content }),
+        },
+       );
 
       if (!response.ok) throw new Error('Failed to get response');
       if (!response.body) throw new Error('Empty response stream');

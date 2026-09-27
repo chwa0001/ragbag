@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE, type KnowledgeBase } from '../types';
 
 const EMPTY_KB: KnowledgeBase = { totalChunks: 0, sourceCount: 0, sources: [] };
@@ -17,41 +17,55 @@ export function useKnowledgeBase() {
   const [data, setData] = useState<KnowledgeBase>(EMPTY_KB);
   const [uploadFileName, setUploadFileName] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const openSpaceRef = useRef<number | null>(null);
 
-  const fetchKb = useCallback(async () => {
+  const fetchKb = useCallback(async (spaceId: number | null) => {
+    if (spaceId == null) return;
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${API_BASE}/knowledge-base`);
+      const response = await fetch(
+         `${API_BASE}/knowledge-base?space_id=${encodeURIComponent(spaceId)}`,
+        );
       const respData = await response.json();
       if (!response.ok) throw new Error(respData.detail || 'Failed to load the knowledge base.');
       setData({
         totalChunks: respData.total_chunks ?? 0,
         sourceCount: respData.source_count ?? 0,
         sources: Array.isArray(respData.sources) ? respData.sources : [],
-       });
+         });
      } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error');
-     } finally {
+      } finally {
       setLoading(false);
-     }
+      }
+    }, []);
+
+  const openDrawer = useCallback((spaceId: number | null) => {
+    openSpaceRef.current = spaceId;
+    setOpen(true);
    }, []);
+  const closeDrawer = useCallback(() => setOpen(false), []);
+  const refresh = async (spaceId: number | null) => {
+    await fetchKb(spaceId);
+   };
 
   useEffect(() => {
-    if (open) void fetchKb();
+    if (open) void fetchKb(openSpaceRef.current);
    }, [open, fetchKb]);
 
-  const openDrawer = useCallback(() => setOpen(true), []);
-  const closeDrawer = useCallback(() => setOpen(false), []);
-
   const upload = useCallback(
-    async (file: File): Promise<UploadResult> => {
+    async (file: File, spaceId: number | null): Promise<UploadResult> => {
       const allowed = ['.pdf', '.md'];
       const ext = '.' + file.name.toLowerCase().split('.').pop();
       if (!allowed.includes(ext)) {
         setError('Only PDF and Markdown files are supported.');
         return { ok: false };
-       }
+         }
+      if (spaceId == null) {
+        setError('Select a space before uploading a document.');
+        return { ok: false };
+         }
 
       setUploadFileName(file.name);
       setUploading(true);
@@ -59,6 +73,7 @@ export function useKnowledgeBase() {
 
       const form = new FormData();
       form.append('file', file);
+      form.append('space_id', String(spaceId));
 
       try {
         const response = await fetch(`${API_BASE}/ingest`, {
@@ -72,26 +87,27 @@ export function useKnowledgeBase() {
          }
         if (result.status === 'error') {
           throw new Error(result.message || 'No documents were ingested.');
-         }
+        }
 
-        void fetchKb();
+        void fetchKb(spaceId);
+        openSpaceRef.current = spaceId;
         closeDrawer();
         return {
           ok: true,
           fileName: file.name,
           documentsLoaded: result.documents_loaded,
           chunksCreated: result.chunks_created,
-         };
-       } catch (err) {
+          };
+        } catch (err) {
         setError(err instanceof Error ? err.message : 'Unknown error');
         return { ok: false };
-       } finally {
+         } finally {
         setUploading(false);
         setUploadFileName(null);
-       }
-     },
-     [fetchKb, closeDrawer],
-   );
+         }
+      },
+      [fetchKb, closeDrawer],
+    );
 
   return {
     open,
@@ -103,6 +119,7 @@ export function useKnowledgeBase() {
     openDrawer,
     closeDrawer,
     upload,
+    refresh,
     setError,
-   };
+    };
 }

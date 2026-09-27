@@ -49,4 +49,22 @@ export interface SkillList {
   skills: SkillSummary[];
 }
 
+export interface Space {
+  id: number;
+  name: string;
+  description: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface SpaceCreate {
+  name: string;
+  description?: string | null;
+}
+
+export interface SpaceList {
+  total: number;
+  spaces: Space[];
+}
+
 export const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';

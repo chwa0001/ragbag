@@ -16,7 +16,8 @@ interface KnowledgeBasePanelProps {
   error: string | null;
   data: KnowledgeBase;
   onClose: () => void;
-  onUpload: (file: File) => void;
+  onUpload: (file: File, spaceId: number | null) => void;
+  spaceId: number | null;
 }
 
 export default function KnowledgeBasePanel({
@@ -26,14 +27,15 @@ export default function KnowledgeBasePanel({
   data,
   onClose,
   onUpload,
+  spaceId,
 }: KnowledgeBasePanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0];
-    if (selected) void onUpload(selected);
+    if (selected) void onUpload(selected, spaceId);
     if (fileInputRef.current) fileInputRef.current.value = '';
-   };
+     };
 
   return (
     <Drawer anchor="right"  open={open}  onClose={onClose}  slotProps={{ paper: { sx: { width: 360, p: 2.5}}}}>

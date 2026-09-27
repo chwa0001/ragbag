@@ -10,3 +10,13 @@ chroma_db/
 data/
 .env
 .firecrawl/
+pg_data/
+chroma_data/
+
+# Shared volumes: keep folder structure, ignore generated data
+shared_volumes/data/*
+shared_volumes/chroma_db/*
+shared_volumes/pg_data/*
+!shared_volumes/data/.gitkeep
+!shared_volumes/chroma_db/.gitkeep
+!shared_volumes/pg_data/.gitkeep
