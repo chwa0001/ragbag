@@ -29,7 +29,7 @@ services:
         # persist them into the shared volume (mounted at /data in-container).
         DATA_DIRECTORY: /data
     volumes:
-        - ./shared_volumes/data:/data
+           - ${DATA_DIRECTORY:-./shared_volumes/data}:/data
     depends_on:
       chromadb:
         condition: service_started
@@ -43,15 +43,17 @@ services:
     ports:
       - "8100:8000"
     volumes:
-        - ./shared_volumes/chroma_db:/chroma/chroma
+        - ${CHROMA_DIRECTORY:-./shared_volumes/chroma_db}:/data
     restart: unless-stopped
 
   db:
     image: postgres:16
+    env_file:
+      - .env
     environment:
-      POSTGRES_USER: agent
-      POSTGRES_PASSWORD: agent
-      POSTGRES_DB: agent
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
     ports:
       - "5432:5432"
     volumes:

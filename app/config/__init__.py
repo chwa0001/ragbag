@@ -29,10 +29,6 @@ class Settings(BaseSettings):
     chunk_size: int = 1000
     chunk_overlap: int = 200
 
-    # Agent skills — directory (under/alongside the data dir) where SKILL.md
-    # files are stored, one subdirectory per skill.
-    skills_directory: str = "data/skills"
-
     # Database (SQLAlchemy async). Default is SQLite for local/dev/test.
     # Docker override (docker-compose.yml): postgresql+asyncpg://...
     database_url: str = "sqlite+aiosqlite:///./data/agent.db"

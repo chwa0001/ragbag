@@ -426,33 +426,19 @@ Always prefer local-first, production-ready, and maintainable implementations.
 
 ## IMPORTANT
 
-### Python indentation: mandatory
+### Whitespace and indentation: mandatory
 
-These rules take precedence over preserving surrounding formatting.
+Whitespace is syntax in Python, YAML, and configuration files. These rules take precedence over preserving surrounding formatting.
 
-1. Use exactly 4 ASCII spaces for each Python indentation level.
-2. Never infer indentation from visually rendered text, HTML, Markdown output, diffs, or chat transcripts. Inspect the actual source file.
-3. Never preserve invalid indentation from surrounding code. If surrounding indentation conflicts with this section, normalise the edited block to 4-space levels.
-4. Statements in the same suite must begin in the same column. This includes docstrings, comments, decorators, fields, and method definitions.
-5. A function docstring must be indented exactly one level, meaning 4 spaces relative to the `def`.
-6. Do not use tabs for Python indentation.
-7. Do not describe indentation by estimating the number of visible spaces. Verify it using tooling.
-8. Most of the time you will see extra space before ```"""``` only. Remove it will solve your identation problem.
-
-Correct:
-```python
-def say_hello(input:str) -> star:
-    """Take note the space before, 4 spaces
-    Take note the space before, 4 spaces
-    """
-    return 'hello'
-```
-
-Incorrect:
-```python
-def say_bye(input:str) -> star:
-     """Take note the space, 5 spaces, this is incorrect
-    Take note the space, this is 4 spaces
-    """
-    return 'bye'
-```
+1. Never infer indentation from rendered text, HTML, Markdown, diffs, chat transcripts, or the Read tool’s `N: <content>` display. Inspect the actual source file with tooling such as `repr()`.
+2. Make minimal, surgical edits. Preserve leading whitespace unless it is invalid and must be corrected. Top-level code or configuration entries must have no leading whitespace.
+3. For Python:
+   - Use exactly 4 ASCII spaces per indentation level. Never use tabs.
+   - Align statements in the same suite, including docstrings, comments, decorators, fields, and methods.
+   - Indent function docstrings exactly 4 spaces relative to `def`.
+   - Check for the recurring extra space before the opening `"""`.
+4. For YAML and configuration files:
+   - Preserve valid leading whitespace byte-for-byte.
+   - Match an existing sibling line at the same structural level. Never reconstruct indentation from the Read tool’s display.
+   - Do not need space when you are editing the highest level
+5. After editing, inspect the exact whitespace and run `git diff --check` and `git diff`. Confirm that only the intended content changed.
