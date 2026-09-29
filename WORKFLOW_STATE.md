@@ -1,5 +1,53 @@
 # Workflow State
 
+## Current Status (2026-09-29) — RAG-as-tool agent: COMPLETE & VERIFIED
+- **Task:** Default chat answers from the model's own general knowledge; RAG is a
+  callable tool (`search_knowledge_base`) the model invokes only when a question
+  needs the user's own ingested documents. A second tool, `load_skill`, provides
+  progressive-disclosure loading of the space's saved Agent Skills.
+- **Status: backend + tests complete and fully verified (all green).**
+- **Deep Agents:** `app/rag/chain.py::create_assistant(tools)` now builds the agent
+  via `deepagents.create_deep_agent` (was `langchain.agents.create_agent`). It is
+  bound to a `ChatOllama` (`langchain_ollama`) + the supplied tools +
+   `SYSTEM_PROMPT`, and returns a compiled `StateGraph` exposing `astream` (Deep
+  Agents is built on LangGraph, so streaming is unchanged).
+- **Architecture:**
+   1. `app/rag/chain.py` — `create_assistant(tools)` → `create_deep_agent(
+      model=ChatOllama(...), tools=tools, system_prompt=SYSTEM_PROMPT)`.
+   2. `app/services/rag_service.py` — `answer_question_stream` runs the agent with
+      `astream(..., stream_mode=["messages", "custom"], version="v2")`:
+      - v2 `messages` chunks (`{"type":"messages","data":(AIMessageChunk,{...})}`)
+       carry answer tokens (node `"model"`); `tools`-node chunks are skipped.
+      - v2 `custom` chunks (`{"type":"custom","data":{...}}`) carry in-band data
+       emitted by a tool. `_make_rag_tool` retrieves via `_run_rag_retrieval`
+        (space-scoped `filter={'space_id': str(space_id)}`) and emits the `sources`
+       event through `langgraph.config.get_stream_writer()`.
+      - `_make_load_skill_tool` lists every skill (name+description) in its
+       description and returns the full `body` on demand.
+      - `_load_skill_catalogue(space_id)` reads the space's `Skill` rows via the
+       shared async session factory (empty on read failure, never fatal).
+      - `answer_question` (blocking) wraps the stream through `aggregate_stream`,
+       folding `token`/`sources`/`blocked`/`replace`/`error` events into a final
+        `{answer, sources}` dict.
+      - Input guardrail runs before any token; output guardrail runs on the
+       accumulated answer, emitting `blocked` (block) or `replace` (PII mask).
+- **Verification (2026-09-29, all green):**
+   - `uv run pytest tests/test_rag_service.py -q` → 9 passed.
+   - `uv run ruff check .` → All checks passed.
+   - `app/rag/chain.py`, `app/services/rag_service.py` parse (`ast.parse` OK).
+- **`pyproject.toml`:** added `deepagents>=0.7.0`.
+- **`tests/test_rag_service.py`:** patches `create_assistant` to return a fake
+  agent whose `astream` yields pre-built v2 chunks (direct answer, tool-then-answer,
+  input blocked, creation failure, output PII-mask, output blocked, blocking
+   `answer_question` variants) — no real model, vector store, or DB touched.
+- **Frontend:** no change needed — the NDJSON event contract
+   (`sources`/`token`/`blocked`/`replace`/`error`/`done`) is preserved; `sources` now
+  arrives mid-stream (after a tool call) and `useChat.ts`/`MessageBubble.tsx` handle
+  it at any time.
+- **Open / not done:** a manual end-to-end check against a real function-calling
+  Ollama model, and a one-line `README.md` note that RAG is auto-invoked only when
+  a query needs ingested documents.
+
 ## Current Status (2026-09-26 hotfix)
 - **Fix: backend fails to connect to Postgres on container startup.** Root cause
   was `backend` using plain `depends_on: [db]`, which only waits for the `db`
@@ -12,19 +60,6 @@
     (and `chromadb: condition: service_started`).
   - Re-normalised the file indentation (was malformed, `docker compose config`
     failed to parse). `docker compose config` now validates (4 services).
-- Status below (2026-09-25):
-## Current Status
-- **All 5 steps complete and verified (2026-09-25).** The tenant-space +
-  transaction schema is built and fully wired through the pipeline, skill
-  service, API routes, and Docker.
-- Backend green: `uv run ruff check .`, `uv run ruff format --check .`
-  (only pre-existing `AGENTS.md` would reformat), `uv run mypy app/` (20 files),
-  `uv run pytest tests/ -q` → **81 passed**.
-- Frontend green (run from `frontend/`): `npm run build`, `npm run lint`,
-  `./node_modules/.bin/tsc --noEmit` all exit 0.
-- Docker: `docker compose config` → valid (4 services + both local bind mounts).
-  `docker compose build` could not be run here (network `DeadlineExceeded`
-  pulling base images) — environment limitation, not a config/code error.
 
 ## Project facts (current)
 - Architecture: layered `app/{api,config,db,models,rag,services}`; settings via

@@ -11,13 +11,14 @@ export function useChat() {
     async (text: string, spaceId: number | null) => {
       if (!text.trim() || loading || spaceId == null) return;
 
-    const userMessage: Message = { role: 'user', content: text.trim() };
-    const assistantMessage: Message = { role: 'assistant', content: '' };
+    const now = Date.now();
+    const userMessage: Message = { role: 'user', content: text.trim(), timestamp: now };
+    const assistantMessage: Message = { role: 'assistant', content: '', pending: true };
     setMessages((prev) => {
       const next = [...prev, userMessage, assistantMessage];
       assistantIndexRef.current = next.length - 1;
       return next;
-     });
+      });
     setLoading(true);
     setError(null);
 
@@ -69,11 +70,16 @@ export function useChat() {
 
   const addMessage = useCallback((message: Message) => {
     setMessages((prev) => [...prev, message]);
-  }, []);
+   }, []);
+
+  const clearMessages = useCallback(() => {
+    assistantIndexRef.current = -1;
+    setMessages([]);
+   }, []);
 
   const clearError = useCallback(() => setError(null), []);
 
-  return { messages, loading, error, sendMessage, addMessage, clearError };
+  return { messages, loading, error, sendMessage, addMessage, clearMessages, clearError };
 }
 
 function handleEvent(line: string): (m: Message) => Message {
@@ -88,15 +94,21 @@ function handleEvent(line: string): (m: Message) => Message {
     case 'sources':
       return (m) => ({ ...m, sources: event.sources });
     case 'token':
-      return (m) => ({ ...m, content: m.content + event.content });
+      return (m) => ({
+        ...m,
+        content: m.content + event.content,
+        pending: false,
+        timestamp: m.timestamp ?? Date.now(),
+      });
     case 'blocked':
-      return (m) => ({ ...m, content: event.message });
+      return (m) => ({ ...m, content: event.message, pending: false });
     case 'replace':
-      return (m) => ({ ...m, content: event.message });
+      return (m) => ({ ...m, content: event.message, pending: false });
     case 'error':
-      return (m) => ({ ...m, content: event.message });
+      return (m) => ({ ...m, content: event.message, pending: false });
     case 'done':
+      return (m) => ({ ...m, pending: false });
     default:
       return (m) => m;
-  }
+   }
 }

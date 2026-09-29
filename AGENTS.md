@@ -85,17 +85,31 @@ Persist vectors in ChromaDB.
 
 ---
 
-## Retrieval Pipeline
+## Retrieval Pipeline (tool-aware agent)
 
-Implement:
+Default chat answers directly from the model's own general knowledge. RAG is a
+**tool** (`search_knowledge_base`) the model calls *only* when a question
+genuinely needs the user's ingested documents — it is not forced on every turn.
+A second tool, `load_skill`, provides progressive-disclosure loading of the
+space's saved Agent Skills.
 
-1. User query
-2. Similarity search
-3. Top-k retrieval
-4. Context injection
-5. Response generation
+The assistant is built by `app/rag/chain.py::create_assistant(tools)`, which
+returns a Deep Agents agent (`deepagents.create_deep_agent`, built on LangGraph)
+bound to a `ChatOllama`, the given tools, and a system prompt. The service
+(`app/services/rag_service.py::answer_question_stream`) drives it with
+`astream(..., stream_mode=["messages", "custom"], version="v2")`:
 
-Return source references together with responses.
+1. User query (after the input guardrail).
+2. The agent decides, per turn, whether to call `search_knowledge_base`
+   (similarity search → top-k retrieval from the space-scoped vector store)
+   and/or `load_skill`, then answers.
+3. The RAG tool emits the retrieved documents in-band as a `sources` stream
+   event (via `get_stream_writer`) so the client can show citations while the
+   model continues.
+4. Response generation streams as `token` events; source references travel in
+   the `sources` event.
+
+Keep RAG a **tool** (model-decided), not a forced pre-step.
 
 ---
 
@@ -428,17 +442,24 @@ Always prefer local-first, production-ready, and maintainable implementations.
 
 ### Whitespace and indentation: mandatory
 
-Whitespace is syntax in Python, YAML, and configuration files. These rules take precedence over preserving surrounding formatting.
+Whitespace is syntax in Python, YAML, and configuration files. An edit is not complete until the file has been re-read and validated.
 
-1. Never infer indentation from rendered text, HTML, Markdown, diffs, chat transcripts, or the Read tool’s `N: <content>` display. Inspect the actual source file with tooling such as `repr()`.
-2. Make minimal, surgical edits. Preserve leading whitespace unless it is invalid and must be corrected. Top-level code or configuration entries must have no leading whitespace.
-3. For Python:
+1. Never infer indentation from rendered text, HTML, Markdown, diffs, chat transcripts, or the Read tool’s `N: <content>` display. Inspect the actual file using `repr()`, a raw read, or equivalent tooling.
+2. Make minimal edits. Preserve leading whitespace byte-for-byte unless correcting invalid indentation.
+3. After every edit:
+   - Re-read the modified file from disk.
+   - Inspect the changed lines and their leading whitespace.
+   - Confirm that no unintended whitespace changed.
+   - Run the appropriate parser or validator.
+4. For Python:
    - Use exactly 4 ASCII spaces per indentation level. Never use tabs.
-   - Align statements in the same suite, including docstrings, comments, decorators, fields, and methods.
-   - Indent function docstrings exactly 4 spaces relative to `def`.
-   - Check for the recurring extra space before the opening `"""`.
-4. For YAML and configuration files:
-   - Preserve valid leading whitespace byte-for-byte.
-   - Match an existing sibling line at the same structural level. Never reconstruct indentation from the Read tool’s display.
-   - Do not need space when you are editing the highest level
-5. After editing, inspect the exact whitespace and run `git diff --check` and `git diff`. Confirm that only the intended content changed.
+   - Align statements in the same suite, including docstrings and comments.
+   - Check for the recurring extra space before multi-line docstrings.
+   - Parse the entire file with `ast.parse()`.
+5. For YAML and configuration files:
+   - Use spaces only and preserve the existing indentation style.
+   - Match a sibling entry at the same structural level.
+   - Top-level entries must have no leading whitespace.
+   - Verify that keys, lists, and mappings remain under the correct parent.
+   - Parse the entire file with the appropriate format validator.
+6. If validation fails or unintended whitespace is found, the edit has FAILED. Correct it and validate again. Never report success before all checks pass.

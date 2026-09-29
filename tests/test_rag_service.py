@@ -1,27 +1,67 @@
-"""Tests for the RAG service layer."""
+"""Tests for the tool-aware, ``create_agent``-based RAG service layer.
+
+The service builds a LangGraph agent (via ``create_agent``) whose ``astream`` is
+driven with ``stream_mode=["messages", "custom"]`` and ``version="v2"``:
+
+* ``{"type": "messages", "data": (AIMessageChunk, {"langgraph_node": ...})}``
+  carries the model's answer tokens (node ``"model"``) and tool-call decisions.
+* ``{"type": "custom", "data": {...}}`` carries in-band data emitted by a tool
+  (e.g. the RAG tool's ``sources``).
+
+Tests patch ``create_assistant`` to return a fake agent whose ``astream`` yields a
+pre-built list of v2 chunks, so no real model, vector store, or DB is touched.
+"""
 
 import asyncio
-from collections.abc import AsyncIterator
 from unittest.mock import MagicMock, patch
+
+from langchain_core.messages import AIMessageChunk
 
 from app.services.rag_service import answer_question, answer_question_stream
 
 
-def test_answer_question_stream_success():
-    """answer_question_stream should emit sources, token, and done events in order."""
-    mock_chain = MagicMock()
+def _make_agent(chunks):
+    """Build a fake agent whose ``astream`` yields the given v2 chunks in order.
 
-    async def _astream(_payload: dict) -> AsyncIterator[str]:
-        yield "RAG "
-        yield "combines retrieval and generation."
+    ``chunks`` is a list of v2 stream parts (``{"type": "messages", ...}`` or
+    ``{"type": "custom", ...}``). The fake accepts the same call signature the
+    service uses (``astream(input, *, stream_mode, version)``) and ignores it.
+    """
 
-    mock_chain.astream = _astream
+    async def _astream(*_args, **_kwargs):
+        for chunk in chunks:
+            yield chunk
 
-    async def _collect() -> list[dict]:
-        events = []
-        async for event in answer_question_stream("What is RAG?"):
-            events.append(event)
-        return events
+    agent = MagicMock()
+    agent.astream = _astream
+    return agent
+
+
+def _msg_chunk(node: str, content: str) -> dict:
+    """A v2 ``messages`` chunk carrying an ``AIMessageChunk`` under ``node``."""
+    return {"type": "messages", "data": (AIMessageChunk(content=content), {"langgraph_node": node})}
+
+
+def _custom(payload: dict) -> dict:
+    """A v2 ``custom`` chunk carrying an in-band tool payload."""
+    return {"type": "custom", "data": payload}
+
+
+async def _drain(query, space_id=None):
+    return [e async for e in answer_question_stream(query, space_id=space_id)]
+
+
+def _collect(query, space_id=None):
+    return asyncio.run(_drain(query, space_id=space_id))
+
+
+def test_answer_question_stream_direct_answer():
+    """Direct answer (no tool call) emits only token + done events."""
+    chunks = [
+        _msg_chunk("model", "RAG "),
+        _msg_chunk("model", "combines retrieval and generation."),
+    ]
+    agent = _make_agent(chunks)
 
     with (
         patch(
@@ -30,78 +70,110 @@ def test_answer_question_stream_success():
         ),
         patch(
             "app.services.rag_service.check_output",
-            return_value=MagicMock(allowed=True, message="RAG combines retrieval and generation."),
+            return_value=MagicMock(
+                allowed=True,
+                message="RAG combines retrieval and generation.",
+            ),
         ),
-        patch("app.services.rag_service.get_vector_store", return_value=MagicMock()),
-        patch("app.services.rag_service.search_vector_store", return_value=[]),
-        patch("app.services.rag_service.create_chat_chain", return_value=mock_chain),
+        patch(
+            "app.services.rag_service.create_assistant",
+            return_value=agent,
+        ),
+        patch("app.services.rag_service.get_vector_store") as mock_vs,
     ):
-        collected = asyncio.run(_collect())
+        collected = _collect("What is RAG?")
 
     types = [e["type"] for e in collected]
-    assert types[0] == "sources"
-    assert "token" in types
-    assert types[-1] == "done"
+    assert types == ["token", "token", "done"]
+    assert "sources" not in types
     token_texts = [e["content"] for e in collected if e["type"] == "token"]
     assert "".join(token_texts) == "RAG combines retrieval and generation."
+    mock_vs.assert_not_called()
 
 
-def test_answer_question_stream_input_blocked():
-    """answer_question_stream should short-circuit on input guard without yielding sources."""
-    with (
-        patch(
-            "app.services.rag_service.check_input",
-            return_value=MagicMock(allowed=False, message="blocked msg"),
-        ),
-        patch("app.services.rag_service.get_vector_store") as _mock_vs,
-    ):
+def test_answer_question_stream_tool_call_then_answer():
+    """A RAG tool call emits a custom `sources` event before the final answer."""
+    chunks = [
+        # The model decides to call a tool: a tool-call decision chunk with no
+        # answer text, so nothing is streamed as a token.
+        _msg_chunk("model", ""),
+        # The RAG tool emits its matched documents in-band via the custom channel.
+        _custom({"type": "sources", "sources": [{"content": "Retrieved.", "source": "doc1.md"}]}),
+        # The model then emits the final answer.
+        _msg_chunk("model", "Based on your notes, "),
+        _msg_chunk("model", "retrieval means fetching."),
+    ]
+    agent = _make_agent(chunks)
 
-        async def _collect() -> list[dict]:
-            return [e async for e in answer_question_stream("bad input")]
-
-        collected = asyncio.run(_collect())
-
-    types = [e["type"] for e in collected]
-    assert types == ["blocked", "done"]
-    assert collected[0]["message"] == "blocked msg"
-    _mock_vs.assert_not_called()
-
-
-def test_answer_question_stream_no_vector_store():
-    """answer_question_stream should emit an error and terminate without a vector store."""
     with (
         patch(
             "app.services.rag_service.check_input",
             return_value=MagicMock(allowed=True, message="q"),
         ),
         patch(
-            "app.services.rag_service.get_vector_store",
-            side_effect=FileNotFoundError("missing"),
+            "app.services.rag_service.check_output",
+            return_value=MagicMock(
+                allowed=True,
+                message="Based on your notes, retrieval means fetching.",
+            ),
+        ),
+        patch(
+            "app.services.rag_service.create_assistant",
+            return_value=agent,
         ),
     ):
+        collected = _collect("What does retrieval mean in my notes?")
 
-        async def _collect() -> list[dict]:
-            return [e async for e in answer_question_stream("What is RAG?")]
+    types = [e["type"] for e in collected]
+    assert types[0] == "sources"
+    assert types[-1] == "done"
+    sources_event = collected[0]
+    assert len(sources_event["sources"]) == 1
+    assert sources_event["sources"][0]["source"] == "doc1.md"
+    token_texts = [e["content"] for e in collected if e["type"] == "token"]
+    assert "".join(token_texts) == "Based on your notes, retrieval means fetching."
 
-        collected = asyncio.run(_collect())
+
+def test_answer_question_stream_input_blocked():
+    """Input guardrail short-circuits before the agent is created."""
+    with (
+        patch(
+            "app.services.rag_service.check_input",
+            return_value=MagicMock(allowed=False, message="blocked msg"),
+        ),
+        patch("app.services.rag_service.create_assistant") as mock_create,
+    ):
+        collected = _collect("bad input")
+
+    types = [e["type"] for e in collected]
+    assert types == ["blocked", "done"]
+    assert collected[0]["message"] == "blocked msg"
+    mock_create.assert_not_called()
+
+
+def test_answer_question_stream_assistant_creation_fails():
+    """If create_assistant raises, emit a safe error event and terminate."""
+    with (
+        patch(
+            "app.services.rag_service.check_input",
+            return_value=MagicMock(allowed=True, message="q"),
+        ),
+        patch(
+            "app.services.rag_service.create_assistant",
+            side_effect=RuntimeError("boom"),
+        ),
+    ):
+        collected = _collect("What is RAG?")
 
     types = [e["type"] for e in collected]
     assert types == ["error", "done"]
-    assert "could not load" in collected[0]["message"].lower()
+    assert "went wrong" in collected[0]["message"].lower()
 
 
 def test_answer_question_stream_output_replaced_by_pii_mask():
-    """answer_question_stream should emit a 'replace' event when the guard masks output text."""
-    mock_chain = MagicMock()
-
-    async def _astream(_payload: dict) -> AsyncIterator[str]:
-        yield "my phone is "
-        yield "555-1234"
-
-    mock_chain.astream = _astream
-
-    async def _collect() -> list[dict]:
-        return [e async for e in answer_question_stream("What is my number?")]
+    """A replace event is emitted when the output guard masks the answer."""
+    chunks = [_msg_chunk("model", "my phone is 555-1234")]
+    agent = _make_agent(chunks)
 
     with (
         patch(
@@ -112,11 +184,12 @@ def test_answer_question_stream_output_replaced_by_pii_mask():
             "app.services.rag_service.check_output",
             return_value=MagicMock(allowed=True, message="my phone is [PII]"),
         ),
-        patch("app.services.rag_service.get_vector_store", return_value=MagicMock()),
-        patch("app.services.rag_service.search_vector_store", return_value=[]),
-        patch("app.services.rag_service.create_chat_chain", return_value=mock_chain),
+        patch(
+            "app.services.rag_service.create_assistant",
+            return_value=agent,
+        ),
     ):
-        collected = asyncio.run(_collect())
+        collected = _collect("What is my number?")
 
     types = [e["type"] for e in collected]
     assert "replace" in types
@@ -125,16 +198,9 @@ def test_answer_question_stream_output_replaced_by_pii_mask():
 
 
 def test_answer_question_stream_output_blocked():
-    """answer_question_stream should emit a 'blocked' event when the guard blocks output."""
-    mock_chain = MagicMock()
-
-    async def _astream(_payload: dict) -> AsyncIterator[str]:
-        yield "the secret is 42"
-
-    mock_chain.astream = _astream
-
-    async def _collect() -> list[dict]:
-        return [e async for e in answer_question_stream("What is the secret?")]
+    """A blocked event is emitted when the output guard blocks the answer."""
+    chunks = [_msg_chunk("model", "the secret is 42")]
+    agent = _make_agent(chunks)
 
     with (
         patch(
@@ -145,11 +211,12 @@ def test_answer_question_stream_output_blocked():
             "app.services.rag_service.check_output",
             return_value=MagicMock(allowed=False, message="blocked output"),
         ),
-        patch("app.services.rag_service.get_vector_store", return_value=MagicMock()),
-        patch("app.services.rag_service.search_vector_store", return_value=[]),
-        patch("app.services.rag_service.create_chat_chain", return_value=mock_chain),
+        patch(
+            "app.services.rag_service.create_assistant",
+            return_value=agent,
+        ),
     ):
-        collected = asyncio.run(_collect())
+        collected = _collect("What is the secret?")
 
     types = [e["type"] for e in collected]
     assert types[-2] == "blocked"
@@ -158,55 +225,54 @@ def test_answer_question_stream_output_blocked():
 
 
 def test_answer_question_success():
-    """Answer should return structured response on success."""
-    mock_chain = MagicMock()
-    mock_chain.invoke.return_value = "RAG combines retrieval and generation."
+    """Blocking answer_question returns the streamed text as the answer."""
+    chunks = [
+        _msg_chunk("model", "RAG "),
+        _msg_chunk("model", "combines retrieval and generation."),
+    ]
+    agent = _make_agent(chunks)
 
     with (
-        patch("app.services.rag_service.get_vector_store") as mock_vs,
-        patch("app.services.rag_service.search_vector_store") as mock_search,
-        patch("app.services.rag_service.create_chat_chain") as mock_chain_fn,
+        patch(
+            "app.services.rag_service.check_input",
+            return_value=MagicMock(allowed=True, message="q"),
+        ),
+        patch(
+            "app.services.rag_service.check_output",
+            return_value=MagicMock(
+                allowed=True,
+                message="RAG combines retrieval and generation.",
+            ),
+        ),
+        patch(
+            "app.services.rag_service.create_assistant",
+            return_value=agent,
+        ),
     ):
-        mock_vs.return_value = MagicMock()
-        mock_search.return_value = []
-        mock_chain_fn.return_value = mock_chain
-
         result = answer_question("What is RAG?")
 
-        assert "answer" in result
-        assert "sources" in result
-        assert result["answer"] == "RAG combines retrieval and generation."
-        mock_chain.invoke.assert_called_once()
-
-
-def test_answer_question_no_vector_store():
-    """Answer with missing vector store should return fallback message."""
-    with patch("app.services.rag_service.get_vector_store") as mock_vs:
-        mock_vs.side_effect = FileNotFoundError("Directory not found")
-
-        result = answer_question("What is RAG?")
-
-        assert result["sources"] == []
-        assert "could not load" in result["answer"].lower()
+    assert "answer" in result
+    assert "sources" in result
+    assert result["answer"] == "RAG combines retrieval and generation."
 
 
 def test_answer_question_input_blocked():
-    """Input guardrail should short-circuit before retrieval."""
+    """Input guardrail short-circuits before the agent is created."""
     with (
         patch("app.services.rag_service.check_input") as mock_check_input,
-        patch("app.services.rag_service.get_vector_store") as mock_vs,
+        patch("app.services.rag_service.create_assistant") as mock_create,
     ):
         mock_check_input.return_value = MagicMock(allowed=False, message="blocked msg")
         result = answer_question("malicious input")
         assert result["answer"] == "blocked msg"
         assert result["sources"] == []
-        mock_vs.assert_not_called()
+        mock_create.assert_not_called()
 
 
 def test_answer_question_output_blocked():
-    """Output guardrail should replace the chain output with the blocked message."""
-    mock_chain = MagicMock()
-    mock_chain.invoke.return_value = "the secret is 42"
+    """Output guardrail replaces the streamed text with the blocked message."""
+    chunks = [_msg_chunk("model", "the secret is 42")]
+    agent = _make_agent(chunks)
     with (
         patch(
             "app.services.rag_service.check_input",
@@ -216,11 +282,11 @@ def test_answer_question_output_blocked():
             "app.services.rag_service.check_output",
             return_value=MagicMock(allowed=False, message="blocked output"),
         ),
-        patch("app.services.rag_service.get_vector_store"),
-        patch("app.services.rag_service.search_vector_store", return_value=[]),
-        patch("app.services.rag_service.create_chat_chain", return_value=mock_chain),
+        patch(
+            "app.services.rag_service.create_assistant",
+            return_value=agent,
+        ),
     ):
         result = answer_question("What is the secret?")
         assert result["answer"] == "blocked output"
         assert result["sources"] == []
-        mock_chain.invoke.assert_called_once()

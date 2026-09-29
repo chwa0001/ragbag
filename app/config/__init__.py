@@ -13,7 +13,11 @@ def _split(value: str) -> list[str]:
 class Settings(BaseSettings):
     """Configuration for the RAG chatbot."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     # Ollama configuration
     ollama_base_url: str = "http://localhost:11434"

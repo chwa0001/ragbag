@@ -9,6 +9,8 @@ export interface Message {
   role: 'user' | 'assistant';
   content: string;
   sources?: SourceDoc[];
+  timestamp?: number;
+  pending?: boolean;
 }
 
 export type ChatEvent =

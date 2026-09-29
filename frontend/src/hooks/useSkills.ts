@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useRef,
   useState,
 } from 'react';
 import {
@@ -13,7 +12,7 @@ import {
 
 const EMPTY_SKILLS: SkillSummary[] = [];
 
-export function useSkills() {
+export function useSkills(spaceId: number | null) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -21,7 +20,6 @@ export function useSkills() {
   const [submitting, setSubmitting] = useState(false);
   const [viewing, setViewing] = useState<SkillDetail | null>(null);
   const [viewingLoading, setViewingLoading] = useState(false);
-  const openSpaceRef = useRef<number | null>(null);
 
   const fetchList = useCallback(async (spaceId: number | null) => {
     if (spaceId == null) return;
@@ -42,70 +40,71 @@ export function useSkills() {
    }, []);
 
   useEffect(() => {
-    if (open) void fetchList(openSpaceRef.current);
-   }, [open, fetchList]);
+    if (open) void fetchList(spaceId);
+    }, [open, spaceId, fetchList]);
 
-  const openDrawer = useCallback((spaceId: number | null) => {
-    openSpaceRef.current = spaceId;
+  const openDrawer = useCallback(() => {
     setViewing(null);
     setOpen(true);
-   }, []);
+    }, []);
   const closeDrawer = useCallback(() => setOpen(false), []);
   const clearViewing = useCallback(() => setViewing(null), []);
-  const refresh = async (spaceId: number | null) => {
-    await fetchList(spaceId);
-    };
+  const refresh = useCallback(
+    async (spaceId: number | null) => {
+      await fetchList(spaceId);
+     },
+     [fetchList],
+    );
 
-  const viewSkill = useCallback(async (name: string, spaceId: number | null) => {
+  const viewSkill = useCallback(async (name: string) => {
     if (spaceId == null) return;
     setViewingLoading(true);
     setError(null);
     try {
       const response = await fetch(
-          `${API_BASE}/skills/${encodeURIComponent(name)}?space_id=${encodeURIComponent(
+           `${API_BASE}/skills/${encodeURIComponent(name)}?space_id=${encodeURIComponent(
                  spaceId,
-             )}`,
-         );
+              )}`,
+          );
       const respData = await response.json();
       if (!response.ok) throw new Error(respData.detail || 'Skill not found.');
       setViewing(respData as SkillDetail);
-     } catch (err) {
+      } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error');
-     } finally {
+      } finally {
       setViewingLoading(false);
-     }
-   }, []);
+      }
+    }, [spaceId]);
 
   const addSkill = useCallback(
-    async (payload: SkillCreate, spaceId: number | null): Promise<boolean> => {
+    async (payload: SkillCreate): Promise<boolean> => {
       if (spaceId == null) return false;
       setSubmitting(true);
       setError(null);
       try {
         const response = await fetch(
-            `${API_BASE}/skills?space_id=${encodeURIComponent(spaceId)}`,
-            {
+             `${API_BASE}/skills?space_id=${encodeURIComponent(spaceId)}`,
+             {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
-             },
-           );
+              },
+            );
         const result = await response.json();
         if (!response.ok) {
           throw new Error(result.detail || 'Failed to save skill.');
-         }
-        openSpaceRef.current = spaceId;
+           }
         void fetchList(spaceId);
         return true;
-       } catch (err) {
+        } catch (err) {
         setError(err instanceof Error ? err.message : 'Unknown error');
         return false;
-       } finally {
+        } finally {
         setSubmitting(false);
-       }
-     },
-     [fetchList],
-   );
+        }
+      },
+      [fetchList, spaceId],
+    );
 
   return {
     open,

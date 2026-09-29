@@ -14,6 +14,8 @@ import {
   TextField,
 } from '@mui/material';
 import type { SkillCreate, SkillDetail, SkillSummary } from '../types';
+import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
+import MarkdownView from './MarkdownView';
 
 interface SkillsPanelProps {
   open: boolean;
@@ -24,10 +26,9 @@ interface SkillsPanelProps {
   viewing: SkillDetail | null;
   viewingLoading: boolean;
   onClose: () => void;
-  onView: (name: string, spaceId: number | null) => void;
+  onView: (name: string) => void;
   onClearViewing: () => void;
-  onAdd: (payload: SkillCreate, spaceId: number | null) => Promise<boolean>;
-  spaceId: number | null;
+  onAdd: (payload: SkillCreate) => Promise<boolean>;
 }
 
 interface FormState {
@@ -58,7 +59,6 @@ export default function SkillsPanel({
   onView,
   onClearViewing,
   onAdd,
-  spaceId,
 }: SkillsPanelProps) {
   const [addOpen, setAddOpen] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -75,13 +75,13 @@ export default function SkillsPanel({
       body: form.body,
       license: form.license.trim() || null,
       compatibility: form.compatibility.trim() || null,
-    };
-    const ok = await onAdd(payload, spaceId);
+     };
+    const ok = await onAdd(payload);
     if (ok) {
       resetForm();
       setAddOpen(false);
-    }
-  };
+      }
+    };
 
   return (
     <>
@@ -130,15 +130,18 @@ export default function SkillsPanel({
                   cursor: 'pointer',
                   '&:hover': { bgcolor: 'action.hover' },
                  }}
-                 onClick={() => onView(skill.name, spaceId)}
-                >
-                  <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
-                    {skill.name}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" noWrap>
-                    {skill.description}
-                  </Typography>
-                </Box>
+                  onClick={() => onView(skill.name)}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <AutoFixHighIcon fontSize="small" sx={{ color: 'text.secondary', flexShrink: 0 }} />
+                      <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                        {skill.name}
+                      </Typography>
+                    </Box>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }} noWrap>
+                      {skill.description || '(no description)'}
+                    </Typography>
+                  </Box>
               ))}
             </Box>
           </>
@@ -240,10 +243,14 @@ export default function SkillsPanel({
                   </Typography>
                 ) : null}
               </Box>
-              <Divider sx={{ mb: 1 }} />
-              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
-                {viewing.body || '(no instructions)'}
-              </Typography>
+                <Divider sx={{ mb: 1 }} />
+                {viewing.body.trim() ? (
+                  <MarkdownView text={viewing.body} />
+                ) : (
+                  <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
+                    (no instructions)
+                  </Typography>
+                )}
             </>
           )}
         </DialogContent>

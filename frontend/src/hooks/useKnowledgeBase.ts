@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { API_BASE, type KnowledgeBase } from '../types';
 
 const EMPTY_KB: KnowledgeBase = { totalChunks: 0, sourceCount: 0, sources: [] };
@@ -10,14 +10,13 @@ export interface UploadResult {
   chunksCreated?: number;
 }
 
-export function useKnowledgeBase() {
+export function useKnowledgeBase(spaceId: number | null) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<KnowledgeBase>(EMPTY_KB);
   const [uploadFileName, setUploadFileName] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
-  const openSpaceRef = useRef<number | null>(null);
 
   const fetchKb = useCallback(async (spaceId: number | null) => {
     if (spaceId == null) return;
@@ -41,31 +40,31 @@ export function useKnowledgeBase() {
       }
     }, []);
 
-  const openDrawer = useCallback((spaceId: number | null) => {
-    openSpaceRef.current = spaceId;
-    setOpen(true);
-   }, []);
+  const openDrawer = useCallback(() => setOpen(true), []);
   const closeDrawer = useCallback(() => setOpen(false), []);
-  const refresh = async (spaceId: number | null) => {
-    await fetchKb(spaceId);
-   };
+  const refresh = useCallback(
+    async (spaceId: number | null) => {
+      await fetchKb(spaceId);
+    },
+    [fetchKb],
+  );
 
   useEffect(() => {
-    if (open) void fetchKb(openSpaceRef.current);
-   }, [open, fetchKb]);
+    if (open) void fetchKb(spaceId);
+   }, [open, spaceId, fetchKb]);
 
   const upload = useCallback(
-    async (file: File, spaceId: number | null): Promise<UploadResult> => {
+    async (file: File): Promise<UploadResult> => {
       const allowed = ['.pdf', '.md'];
       const ext = '.' + file.name.toLowerCase().split('.').pop();
       if (!allowed.includes(ext)) {
         setError('Only PDF and Markdown files are supported.');
         return { ok: false };
-         }
+          }
       if (spaceId == null) {
         setError('Select a space before uploading a document.');
         return { ok: false };
-         }
+          }
 
       setUploadFileName(file.name);
       setUploading(true);
@@ -79,35 +78,33 @@ export function useKnowledgeBase() {
         const response = await fetch(`${API_BASE}/ingest`, {
           method: 'POST',
           body: form,
-         });
+          });
         const result = await response.json();
 
         if (!response.ok) {
           throw new Error(result.detail || 'Upload failed');
-         }
+          }
         if (result.status === 'error') {
           throw new Error(result.message || 'No documents were ingested.');
-        }
+         }
 
         void fetchKb(spaceId);
-        openSpaceRef.current = spaceId;
-        closeDrawer();
         return {
           ok: true,
           fileName: file.name,
           documentsLoaded: result.documents_loaded,
           chunksCreated: result.chunks_created,
-          };
-        } catch (err) {
+           };
+          } catch (err) {
         setError(err instanceof Error ? err.message : 'Unknown error');
         return { ok: false };
-         } finally {
+          } finally {
         setUploading(false);
         setUploadFileName(null);
-         }
-      },
-      [fetchKb, closeDrawer],
-    );
+          }
+        },
+        [fetchKb, spaceId],
+      );
 
   return {
     open,

@@ -54,6 +54,24 @@ export function useSpaces() {
     [fetchList],
   );
 
+  const deleteSpace = useCallback(
+    async (id: number): Promise<boolean> => {
+      try {
+        const response = await fetch(`${API_BASE}/spaces/${id}`, { method: 'DELETE' });
+        if (!response.ok) {
+          const err = await response.json().catch(() => null);
+          throw new Error(err?.detail || 'Failed to delete space.');
+        }
+        await fetchList();
+        return true;
+       } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unknown error');
+        return false;
+        }
+      },
+      [fetchList],
+    );
+
   return {
     loading,
     error,
@@ -61,6 +79,7 @@ export function useSpaces() {
     submitting,
     fetchList,
     createSpace,
+    deleteSpace,
     setError,
-  };
+   };
 }
