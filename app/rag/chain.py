@@ -89,7 +89,8 @@ def create_assistant(tools: list[BaseTool], skills_dir: Path | None = None) -> A
     model = ChatOllama(
         model=settings.ollama_llm,
         base_url=settings.ollama_base_url,
-    )
+        reasoning=settings.ollama_reasoning,
+      )
     logger.info("Created tool-aware agent with model: %s", settings.ollama_llm)
 
     common = dict(model=model, tools=tools, system_prompt=SYSTEM_PROMPT)

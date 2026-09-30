@@ -55,7 +55,13 @@ Example:
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_LLM=gemma4:26b-mlx
 OLLAMA_EMBEDDING_MODEL=qwen3-embedding:8b
+OLLAMA_REASONING=true
 ```
+
+`OLLAMA_REASONING` enables the model's reasoning/thinking mode. When `true` and the
+model supports it (see <https://ollama.com/search?c=thinking>), the reasoning
+process is returned separately and surfaced to the client as a `thinking` stream
+event.
 
 ---
 
@@ -107,13 +113,21 @@ that confined directory. The service
 `astream(..., stream_mode=["messages", "custom"], version="v2")`:
 
 1. User query (after the input guardrail).
-2. The agent decides, per turn, whether to call `search_knowledge_base`
-    (similarity search → top-k retrieval from the space-scoped vector store)
+   2. The request may carry a `history` (prior turns) which is turned into
+   LangChain `AIMessage`/`HumanMessage` objects via
+   `_build_conversation_messages`; the current query is appended last, and the
+   full list is passed to `agent.astream({"messages": conversation}, ...)` so the
+   agent is aware of the conversation.
+   3. The agent decides, per turn, whether to call `search_knowledge_base`
+     (similarity search → top-k retrieval from the space-scoped vector store)
    and/or read a skill file, then answers.
-3. The RAG tool emits the retrieved documents in-band as a `sources` stream
+   4. The RAG tool emits the retrieved documents in-band as a `sources` stream
    event (via `get_stream_writer`) so the client can show citations while the
    model continues.
-4. Response generation streams as `token` events; source references travel in
+   5. When the model supports reasoning (and `OLLAMA_REASONING=true`), each chunk's
+   `additional_kwargs["reasoning_content"]` is surfaced as a `thinking` stream event
+   (via `_extract_thinking`), before the `token` events for that chunk.
+   6. Response generation streams as `token` events; source references travel in
    the `sources` event.
 
 Keep RAG a **tool** (model-decided), not a forced pre-step.

@@ -16,3 +16,6 @@ data/
 .env.example
 tests/
 tests
+
+
+test.py

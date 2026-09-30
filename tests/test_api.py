@@ -37,8 +37,8 @@ def _stream_factory(events: list[dict[str, Any]]):
     """
 
     def _callable(
-        _query: str, _k: int = 4, space_id: int | None = None
-    ) -> AsyncIterator[dict[str, Any]]:
+         _query: str, _k: int = 4, space_id: int | None = None, history=None
+     ) -> AsyncIterator[dict[str, Any]]:
         async def _gen() -> AsyncIterator[dict[str, Any]]:
             for event in events:
                 yield event

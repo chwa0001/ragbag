@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_llm: str = "gemma4:26b-mlx"
     ollama_embedding_model: str = "qwen3-embedding:8b"
+    # Enable the model's reasoning/thinking mode. When True, Ollama returns the
+    # reasoning process separately (surfaced to the client as a `thinking` event).
+    # Only models listed under https://ollama.com/search?c=thinking emit it.
+    ollama_reasoning: bool = True
 
     # ChromaDB server configuration
     chroma_host: str = "localhost"

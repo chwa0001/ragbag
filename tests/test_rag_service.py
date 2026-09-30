@@ -15,8 +15,9 @@ pre-built list of v2 chunks, so no real model, vector store, or DB is touched.
 import asyncio
 from unittest.mock import MagicMock, patch
 
-from langchain_core.messages import AIMessageChunk
+from langchain_core.messages import AIMessageChunk, AIMessage, HumanMessage
 
+from app.models.chat import ChatMessage
 from app.services.rag_service import answer_question, answer_question_stream
 
 
@@ -25,15 +26,21 @@ def _make_agent(chunks):
 
     ``chunks`` is a list of v2 stream parts (``{"type": "messages", ...}`` or
     ``{"type": "custom", ...}``). The fake accepts the same call signature the
-    service uses (``astream(input, *, stream_mode, version)``) and ignores it.
+    service uses (``astream(input, *, stream_mode, version)``) and records the
+    input it was called with on ``agent.calls`` (a list).
     """
 
-    async def _astream(*_args, **_kwargs):
+    calls: list = []
+
+    async def _astream(*args, **_kwargs):
+        for arg in args:
+            calls.append(arg)
         for chunk in chunks:
             yield chunk
 
     agent = MagicMock()
     agent.astream = _astream
+    agent.calls = calls
     return agent
 
 
@@ -42,17 +49,30 @@ def _msg_chunk(node: str, content: str) -> dict:
     return {"type": "messages", "data": (AIMessageChunk(content=content), {"langgraph_node": node})}
 
 
+def _thinking_chunk(node: str, thinking: str, content: str = "") -> dict:
+    """A v2 ``messages`` chunk whose chunk carries ``reasoning_content``."""
+    chunk = AIMessageChunk(
+        content=content,
+        additional_kwargs={"reasoning_content": thinking},
+     )
+    return {"type": "messages", "data": (chunk, {"langgraph_node": node})}
+
+
 def _custom(payload: dict) -> dict:
     """A v2 ``custom`` chunk carrying an in-band tool payload."""
     return {"type": "custom", "data": payload}
 
 
-async def _drain(query, space_id=None):
-    return [e async for e in answer_question_stream(query, space_id=space_id)]
+async def _drain(query, space_id=None, history=None):
+    return [
+        e async for e in answer_question_stream(
+            query, space_id=space_id, history=history
+        )
+    ]
 
 
-def _collect(query, space_id=None):
-    return asyncio.run(_drain(query, space_id=space_id))
+def _collect(query, space_id=None, history=None):
+    return asyncio.run(_drain(query, space_id=space_id, history=history))
 
 
 def test_answer_question_stream_direct_answer():
@@ -290,3 +310,68 @@ def test_answer_question_output_blocked():
         result = answer_question("What is the secret?")
         assert result["answer"] == "blocked output"
         assert result["sources"] == []
+
+
+def test_answer_question_stream_emits_thinking_event():
+    """A reasoning delta streams as a ``thinking`` event before the answer."""
+    chunks = [
+         _thinking_chunk("model", "let me ", content=""),
+         _thinking_chunk("model", "reason", content=""),
+         _msg_chunk("model", "The answer is 42."),
+     ]
+    agent = _make_agent(chunks)
+
+    with (
+        patch(
+             "app.services.rag_service.check_input",
+            return_value=MagicMock(allowed=True, message="q"),
+         ),
+        patch(
+             "app.services.rag_service.check_output",
+            return_value=MagicMock(allowed=True, message="The answer is 42."),
+         ),
+        patch(
+             "app.services.rag_service.create_assistant",
+            return_value=agent,
+         ),
+    ):
+        collected = _collect("What is 6 times 7?")
+
+    types = [e["type"] for e in collected]
+    assert types == ["thinking", "thinking", "token", "done"]
+    thinking_text = "".join(e["content"] for e in collected if e["type"] == "thinking")
+    assert thinking_text == "let me reason"
+
+
+def test_answer_question_stream_passes_history_to_agent():
+    """Prior turns are forwarded to the agent as conversation messages."""
+    chunks = [_msg_chunk("model", "Hi there.")]
+    agent = _make_agent(chunks)
+    history = [
+        ChatMessage(role="user", content="Hello"),
+        ChatMessage(role="assistant", content="Hi! How can I help?"),
+    ]
+
+    with (
+        patch(
+             "app.services.rag_service.check_input",
+            side_effect=lambda q: MagicMock(allowed=True, message=q),
+          ),
+        patch(
+             "app.services.rag_service.check_output",
+            return_value=MagicMock(allowed=True, message="Hi there."),
+          ),
+        patch(
+             "app.services.rag_service.create_assistant",
+            return_value=agent,
+          ),
+     ):
+        collected = _collect("What's your name?", history=history)
+
+    assert [e["type"] for e in collected][-1] == "done"
+    assert agent.calls, "astream was not called with a messages payload"
+    messages = agent.calls[0]["messages"]
+    assert len(messages) == 3
+    assert isinstance(messages[0], HumanMessage) and messages[0].content == "Hello"
+    assert isinstance(messages[1], AIMessage) and messages[1].content == "Hi! How can I help?"
+    assert isinstance(messages[2], HumanMessage) and messages[2].content == "What's your name?"

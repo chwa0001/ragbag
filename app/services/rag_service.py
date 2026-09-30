@@ -19,10 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.documents import Document
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import StructuredTool
 from langgraph.config import get_stream_writer
 
+from app.models.chat import ChatMessage
 from app.rag.chain import create_assistant
 from app.rag.pipeline import (
     chunk_documents,
@@ -84,26 +85,31 @@ def answer_question(
     query: str,
     k: int = 4,
     space_id: int | None = None,
+    history: list[ChatMessage] | None = None,
 ) -> dict[str, Any]:
     """Answer a question with the agent (blocking).
 
     The agent answers directly by default and only invokes its tools
     (``search_knowledge_base`` / the read-only skill file tools) when a question
     needs them. Returns a dict with ``answer`` and ``sources`` (sources is empty
-    unless the RAG tool was used).
+    unless the RAG tool was used). ``history`` supplies prior conversation turns
+    as context.
     """
-    return asyncio.run(aggregate_stream(query, k=k, space_id=space_id))
+    return asyncio.run(aggregate_stream(query, k=k, space_id=space_id, history=history))
 
 
 async def aggregate_stream(
     query: str,
     k: int = 4,
     space_id: int | None = None,
+    history: list[ChatMessage] | None = None,
 ) -> dict[str, Any]:
     """Run the streaming answer and fold its events into a final result dict."""
     parts: list[str] = []
     sources: list[dict[str, object]] = []
-    async for event in answer_question_stream(query, k=k, space_id=space_id):
+    async for event in answer_question_stream(
+        query, k=k, space_id=space_id, history=history
+    ):
         etype = event["type"]
         if etype == "token":
             parts.append(event["content"])
@@ -118,20 +124,25 @@ async def answer_question_stream(
     query: str,
     k: int = 4,
     space_id: int | None = None,
+    history: list[ChatMessage] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream an agent answer as NDJSON event dicts.
 
     The agent answers directly by default and invokes its tools only when a
     question needs them: ``search_knowledge_base`` (RAG) for document content and
     the read-only skill file tools for a configured skill's full instructions.
+    ``history`` supplies prior conversation turns (excludes the current query) as
+    context so the agent is aware of the conversation.
     Events (in order, as they occur):
 
-    * ``sources`` - emitted in-band by the RAG tool (the retrieved docs).
-    * ``token``    - one event per LLM chunk of the final answer.
-    * ``blocked`` - input or output guardrail block.
-    * ``replace`` - output was PII-masked by the output guardrail.
-    * ``error``    - a stream-level failure (vector store, model, etc.).
-    * ``done``     - terminal; always last.
+     * ``sources`` - emitted in-band by the RAG tool (the retrieved docs).
+     * ``thinking`` - one event per chunk of the model's reasoning (if the model
+                     supports thinking; only emitted when reasoning is enabled).
+     * ``token``     - one event per LLM chunk of the final answer.
+     * ``blocked`` - input or output guardrail block.
+     * ``replace`` - output was PII-masked by the output guardrail.
+     * ``error``     - a stream-level failure (vector store, model, etc.).
+     * ``done``      - terminal; always last.
 
     Invariants preserved from the original implementation:
     - Input guardrail runs before any token is emitted.
@@ -164,11 +175,12 @@ async def answer_question_stream(
         yield {"type": "done"}
         return
 
-    # ---- run the agent, streaming messages (tokens) and custom (tool) events ----
+     # ---- run the agent, streaming messages (tokens) and custom (tool) events ----
     answer_parts: list[str] = []
+    conversation = _build_conversation_messages(history, query)
     try:
         async for chunk in agent.astream(
-            {"messages": [HumanMessage(content=query)]},
+            {"messages": conversation},
             stream_mode=["messages", "custom"],
             version="v2",
         ):
@@ -194,6 +206,10 @@ async def answer_question_stream(
             # ToolMessages (already consumed by the loop) and must not leak.
             if node == "tools":
                 continue
+
+            thinking = _extract_thinking(token)
+            if thinking:
+                yield {"type": "thinking", "content": thinking}
 
             text = _extract_text(token)
             if text:
@@ -340,3 +356,40 @@ def _is_text_block(block: Any) -> bool:
     if not isinstance(block, dict):
         return False
     return block.get("type") == "text" and isinstance(block.get("text"), str)
+
+
+def _build_conversation_messages(
+    history: list[ChatMessage] | None,
+    query: str,
+) -> list[BaseMessage]:
+    """Build the LangChain message list: prior turns followed by the current query.
+
+    Each prior ``ChatMessage`` becomes an ``AIMessage`` (assistant) or
+    ``HumanMessage`` (user); the current query is always appended last as a
+    ``HumanMessage``. With no history this is just ``[HumanMessage(query)]``.
+      """
+    conversation: list[BaseMessage] = []
+    for turn in history or []:
+        if turn.role == "assistant":
+            conversation.append(AIMessage(content=turn.content))
+        else:
+            conversation.append(HumanMessage(content=turn.content))
+    conversation.append(HumanMessage(content=query))
+    return conversation
+
+
+def _extract_thinking(token: Any) -> str:
+    """Extract reasoning/thinking text from a streamed ``messages`` event token.
+
+    When reasoning mode is enabled on the model, Ollama returns the thinking
+    process on each chunk under ``additional_kwargs["reasoning_content"]``. It is
+    surfaced to the client as a ``thinking`` event. Returns ``""`` when the token
+    carries no reasoning (e.g. non-thinking models).
+    """
+    if token is None:
+        return ""
+    additional = getattr(token, "additional_kwargs", None)
+    if not isinstance(additional, dict):
+        return ""
+    thinking = additional.get("reasoning_content")
+    return thinking if isinstance(thinking, str) else ""

@@ -20,3 +20,5 @@ shared_volumes/pg_data/*
 !shared_volumes/data/.gitkeep
 !shared_volumes/chroma_db/.gitkeep
 !shared_volumes/pg_data/.gitkeep
+
+test.py

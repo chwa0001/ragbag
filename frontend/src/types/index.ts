@@ -8,18 +8,25 @@ export interface SourceDoc {
 export interface Message {
   role: 'user' | 'assistant';
   content: string;
+  thinking?: string;
   sources?: SourceDoc[];
   timestamp?: number;
   pending?: boolean;
 }
 
+export interface ChatHistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export type ChatEvent =
-  | { type: 'sources'; sources: SourceDoc[] }
-  | { type: 'token'; content: string }
-  | { type: 'blocked'; message: string }
-  | { type: 'replace'; message: string }
-  | { type: 'error'; message: string }
-  | { type: 'done' };
+   | { type: 'sources'; sources: SourceDoc[] }
+   | { type: 'thinking'; content: string }
+   | { type: 'token'; content: string }
+   | { type: 'blocked'; message: string }
+   | { type: 'replace'; message: string }
+   | { type: 'error'; message: string }
+   | { type: 'done' };
 
 export interface KnowledgeBase {
   totalChunks: number;

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE, type ChatEvent, type Message } from '../types';
 
 export function useChat() {
@@ -6,6 +6,11 @@ export function useChat() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const assistantIndexRef = useRef<number>(-1);
+  const messagesRef = useRef<Message[]>([]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const sendMessage = useCallback(
     async (text: string, spaceId: number | null) => {
@@ -28,14 +33,17 @@ export function useChat() {
        );
 
     try {
+      const history = messagesRef.current
+        .filter((m) => m.content.trim() && !m.pending)
+        .map((m) => ({ role: m.role, content: m.content }));
       const response = await fetch(
-        `${API_BASE}/chat?space_id=${encodeURIComponent(spaceId)}`,
-        {
+         `${API_BASE}/chat?space_id=${encodeURIComponent(spaceId)}`,
+         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: userMessage.content }),
-        },
-       );
+          body: JSON.stringify({ message: userMessage.content, history }),
+         },
+        );
 
       if (!response.ok) throw new Error('Failed to get response');
       if (!response.body) throw new Error('Empty response stream');
@@ -90,10 +98,12 @@ function handleEvent(line: string): (m: Message) => Message {
     return (m) => m;
   }
 
-  switch (event.type) {
-    case 'sources':
-      return (m) => ({ ...m, sources: event.sources });
-    case 'token':
+    switch (event.type) {
+     case 'sources':
+       return (m) => ({ ...m, sources: event.sources });
+     case 'thinking':
+       return (m) => ({ ...m, thinking: (m.thinking ?? '') + event.content });
+     case 'token':
       return (m) => ({
         ...m,
         content: m.content + event.content,

@@ -27,6 +27,7 @@ from app.config import settings
 from app.db.models import Document
 from app.db.session import get_session
 from app.models.chat import (
+    ChatMessage,
     ChatRequest,
     IngestResponse,
     KnowledgeBaseResponse,
@@ -92,15 +93,21 @@ async def chat(
     500s, since the 200 response has already begun streaming.
     """
     return StreamingResponse(
-        _stream_response(body.message, space_id),
+         _stream_response(body.message, space_id, body.history),
         media_type="application/x-ndjson",
-    )
+      )
 
 
-async def _stream_response(query: str, space_id: int) -> AsyncIterator[str]:
+async def _stream_response(
+    query: str,
+    space_id: int,
+    history: list[ChatMessage] | None = None,
+) -> AsyncIterator[str]:
     """Yield NDJSON event lines (one JSON object per line) for a query."""
     try:
-        async for event in answer_question_stream(query, space_id=space_id):
+        async for event in answer_question_stream(
+            query, space_id=space_id, history=history
+        ):
             line = json.dumps(event, ensure_ascii=False)
             logger.debug("Stream event: %s", line)
             yield f"{line}\n"

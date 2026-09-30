@@ -95,9 +95,15 @@ Request:
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/chat \
-     -H "Content-Type: application/json" \
-     -d '{"message": "What is RAG?"}'
+      -H "Content-Type: application/json" \
+      -d '{"message": "What is RAG?", "history": []}'
 ```
+
+`history` is an optional array of prior turns (`{"role": "user"|"assistant", "content": ...}`)
+used to give the agent conversation context; the current `message` is appended as the
+latest turn. When `OLLAMA_REASONING=true` and the model supports thinking, the stream
+emits `{"type": "thinking", "content": ...}` events (the reasoning process) before/at
+the answer `token` events.
 
 Response:
 
@@ -183,9 +189,10 @@ All variables are read from `.env` (see `.env.example` for the template).
 
 | Variable                  | Default                  | Description                                  |
 |---------------------------|--------------------------|----------------------------------------------|
-| `OLLAMA_BASE_URL`       | `http://localhost:11434` | Ollama server URL                            |
-| `OLLAMA_LLM`            | `gemma4:26b-mlx`        | LLM model used for answer generation         |
-| `OLLAMA_EMBEDDING_MODEL`| `qwen3-embedding:8b`     | Embedding model used for retrieval           |
+| `OLLAMA_BASE_URL`        | `http://localhost:11434` | Ollama server URL                             |
+| `OLLAMA_LLM`             | `gemma4:26b-mlx`         | LLM model used for answer generation          |
+| `OLLAMA_EMBEDDING_MODEL`| `qwen3-embedding:8b`      | Embedding model used for retrieval            |
+| `OLLAMA_REASONING`       | `true`                     | Enable model reasoning/thinking (streamed as a `thinking` event) |
 | `CHROMA_PERSIST_DIRECTORY` | `chroma_db`           | Directory for the persistent vector store     |
 | `DATA_DIRECTORY`        | `data`                   | Directory scanned for `.pdf`/`.md` documents  |
 | `CHUNK_SIZE`            | `1000`                   | Chunk size (characters) during ingestion      |

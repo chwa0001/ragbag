@@ -1,9 +1,12 @@
 import { useState } from 'react';
-import { Box, Paper, Typography, Divider, IconButton } from '@mui/material';
+import { Box, Paper, Typography, Divider, IconButton, Button } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CheckIcon from '@mui/icons-material/Check';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
 import FaceIcon from '@mui/icons-material/Face';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import ExpandLessIcon from '@mui/icons-material/ExpandLess';
+import LightbulbIcon from '@mui/icons-material/Lightbulb';
 import type { Message } from '../types';
 
 const avatarStyle = {
@@ -69,6 +72,8 @@ export default function MessageBubble({ message }: { message: Message }) {
   const isAssistant = message.role === 'assistant';
   const hasSources = !!message.sources && message.sources.length > 0;
   const isTyping = isAssistant && message.pending && message.content === '';
+  const hasThinking = !!message.thinking && message.thinking.length > 0;
+  const [showThinking, setShowThinking] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -97,9 +102,53 @@ export default function MessageBubble({ message }: { message: Message }) {
             bgcolor: isAssistant ? 'background.paper' : 'primary.main',
             color: isAssistant ? 'text.primary' : '#fff',
             boxShadow: '0 1px 2px rgba(0,0,0,0.15)',
-          }}
-         >
-           {isTyping ? (
+            }}
+           >
+            {hasThinking ? (
+             <Box sx={{ mb: 1.5 }}>
+               <Button
+                size="small"
+                onClick={() => setShowThinking((v) => !v)}
+                aria-expanded={showThinking}
+                aria-label={showThinking ? 'Hide thought process' : 'Show thought process'}
+                sx={{
+                 textTransform: 'none',
+                 gap: 0.5,
+                 fontSize: 12,
+                 color: 'text.secondary',
+                 py: 0,
+                }}
+               >
+                <LightbulbIcon sx={{ fontSize: 14 }} />
+                Thought process
+                {showThinking ? (
+                  <ExpandLessIcon sx={{ fontSize: 16 }} />
+                ) : (
+                  <ExpandMoreIcon sx={{ fontSize: 16 }} />
+                )}
+               </Button>
+               {showThinking ? (
+                 <Box
+                  sx={{
+                   mt: 0.75,
+                   p: 1.25,
+                   borderRadius: 1.5,
+                   bgcolor: 'action.hover',
+                   border: '1px solid',
+                   borderColor: 'divider',
+                  }}
+                 >
+                  <Typography
+                   variant="body2"
+                   sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'text.secondary', fontStyle: 'italic' }}
+                  >
+                    {message.thinking}
+                  </Typography>
+                </Box>
+               ) : null}
+            </Box>
+           ) : null}
+            {isTyping ? (
              <TypingIndicator />
            ) : (
              <Typography variant="body1" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>

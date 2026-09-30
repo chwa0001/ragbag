@@ -1,12 +1,22 @@
 """Pydantic models for API requests and responses."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+
+class ChatMessage(BaseModel):
+    """A single prior turn sent as conversation context (excludes the current one)."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4096)
 
 
 class ChatRequest(BaseModel):
     """Request payload for the chat endpoint."""
 
     message: str = Field(..., min_length=1, max_length=4096)
+    history: list[ChatMessage] = Field(default_factory=list, max_length=50)
 
 
 class SourceDoc(BaseModel):
