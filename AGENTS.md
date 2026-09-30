@@ -141,10 +141,13 @@ Create a FastAPI backend. All space-scoped endpoints **require** a `space_id`
 invalid `space_id` is rejected with `422`. There is **no default-space fallback**
 — the old global (no-`space_id`) behaviour is deprecated.
 
-Chat is streamed as NDJSON events (`x-ndjson`): the first event carries the
-source documents, followed by one event per token, then a terminal `done` event.
-Guardrail blocks and stream errors are surfaced in-band as `blocked`/`error`
-events (not HTTP 500s), since the 200 response has already begun streaming.
+Chat is streamed as NDJSON events (`x-ndjson`): events may carry `sources`
+(retrieved docs), `thinking` (the model's reasoning, when reasoning is enabled
+and the model supports it), `token` (one per answer chunk), then a terminal
+`done` event. The request body may carry an optional `history` array of prior
+turns (`ChatMessage`) which the agent uses as conversation context. Guardrail
+blocks and stream errors are surfaced in-band as `blocked`/`error` events (not
+HTTP 500s), since the 200 response has already begun streaming.
 
 Endpoints (all behind optional `X-API-Key` auth + the per-minute rate limit):
 

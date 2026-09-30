@@ -1,5 +1,53 @@
 # Workflow State
 
+## Current Status (2026-09-30) — Conversation context + thinking display: COMPLETE & VERIFIED
+- **Task:** (1) Pass conversation `history` (prior turns) to the deep agent so it
+  is aware of the conversation; (2) surface the model's reasoning as a `thinking`
+  stream event and display it in the frontend.
+- **Status: backend + frontend + tests complete and fully verified (all green).**
+- **Backend (conversation context):**
+    - `app/models/chat.py`: `ChatRequest` gains an optional
+      `history: list[ChatMessage]` (`ChatMessage` = `role`/`content`).
+    - `app/api/routes.py`: `/chat` forwards `body.history` into the stream
+      (`_stream_response(..., body.history)` → `answer_question_stream(...,
+      history=history)`).
+    - `app/services/rag_service.py`: `answer_question` / `aggregate_stream` /
+      `answer_question_stream` all accept `history`; a new
+      `_build_conversation_messages(history, query)` turns prior turns into
+      `AIMessage`/`HumanMessage` (user→`HumanMessage`, assistant→`AIMessage`) and
+      appends the current query last, then passes the full list to
+      `agent.astream({"messages": conversation}, ...)`.
+- **Backend (thinking):**
+    - `app/config/__init__.py`: new `ollama_reasoning: bool = True` setting
+      (env `OLLAMA_REASONING=true`, also in `.env.example`).
+    - `app/rag/chain.py`: `ChatOllama(..., reasoning=settings.ollama_reasoning)`.
+    - `app/services/rag_service.py`: new `_extract_thinking(token)` reads
+      `additional_kwargs["reasoning_content"]` and emits a
+      `{"type": "thinking", "content": ...}` event (before the `token` event for
+      that chunk). The `answer_question_stream` docstring lists the `thinking`
+      event.
+- **Frontend:**
+    - `frontend/src/types/index.ts`: `Message` gains `thinking?: string`; the
+      stream-event union gains `{ type: 'thinking'; content: string }`.
+    - `frontend/src/hooks/useChat.ts`: sends prior turns (from a `messagesRef`
+      snapshot, excluding the current message) as `history` in the request body; a
+      `case 'thinking'` in `handleEvent` appends to `m.thinking`.
+    - `frontend/src/components/MessageBubble.tsx`: a collapsible "Thought
+      process" panel (toggled by a lightbulb button; italic text in a bordered
+      box) renders when `message.thinking` is non-empty.
+- **Verification (2026-09-30, all green):**
+    - `uv run pytest tests/ -q` → 83 passed (includes
+      `test_answer_question_stream_emits_thinking_event` and
+      `test_answer_question_stream_passes_history_to_agent`).
+    - `npm run build` + `npm run lint` (frontend) → clean.
+    - `ast.parse` OK on `app/services/rag_service.py`; 0 tabs.
+- **Note:** `thinking` events only populate when the selected Ollama model
+  supports reasoning (a `?c=thinking` model). With the current default
+  `gemma4:26b-mlx`, reasoning deltas may be empty — set `OLLAMA_LLM` to a
+  thinking-capable model to see them.
+- **`AGENTS.md`:** Retrieval Pipeline + API Requirements sections updated to
+  document the `history` request field and the `thinking` stream event.
+
 ## Current Status (2026-09-30) — Native Deep Agents skill loading: COMPLETE & VERIFIED
 - **Task:** Replace the custom `load_skill` tool with Deep Agents' *native*
   skill mechanism so skills are exposed through `SkillsMiddleware` + a read-only
