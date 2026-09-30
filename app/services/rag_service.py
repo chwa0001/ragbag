@@ -1,13 +1,12 @@
 """Service layer: a Deep Agents agent (via ``create_deep_agent``) the model drives.
 
-The agent answers using its own general knowledge by default. Two tools are wired
-in:
+The agent answers using its own general knowledge by default. RAG is a tool
+(``search_knowledge_base``) that retrieves passages from the user's uploaded
+documents and emits a ``sources`` stream event with what it found.
 
-* ``search_knowledge_base`` (RAG) - retrieves passages from the user's uploaded
-  documents and emits a ``sources`` stream event with what it found.
-* ``load_skill`` - progressive-disclosure loader for the space's configured Agent
-  Skills; the model sees each skill's name/description and loads full instructions
-  on demand.
+Skills are loaded natively (no custom ``load_skill`` tool): the space's saved
+skills on disk are exposed through Deep Agents' ``SkillsMiddleware`` and read on
+demand via the agent's built-in read-only file tools.
 
 RAG remains a tool (not a forced pre-step): the model decides when retrieval is
 needed.
@@ -23,10 +22,7 @@ from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool
 from langgraph.config import get_stream_writer
-from sqlalchemy import select
 
-from app.db.models import Skill
-from app.db.session import get_session_factory
 from app.rag.chain import create_assistant
 from app.rag.pipeline import (
     chunk_documents,
@@ -38,11 +34,11 @@ from app.rag.pipeline import (
     search_vector_store,
 )
 from app.services.guardrail_service import check_input, check_output
+from app.services.skill_service import space_skills_dir
 
 logger = logging.getLogger(__name__)
 
 _TOOL_RAG = "search_knowledge_base"
-_TOOL_LOAD_SKILL = "load_skill"
 
 
 def ingest_documents(
@@ -92,9 +88,9 @@ def answer_question(
     """Answer a question with the agent (blocking).
 
     The agent answers directly by default and only invokes its tools
-    (``search_knowledge_base`` / ``load_skill``) when a question needs them.
-    Returns a dict with ``answer`` and ``sources`` (sources is empty unless the
-    RAG tool was used).
+    (``search_knowledge_base`` / the read-only skill file tools) when a question
+    needs them. Returns a dict with ``answer`` and ``sources`` (sources is empty
+    unless the RAG tool was used).
     """
     return asyncio.run(aggregate_stream(query, k=k, space_id=space_id))
 
@@ -127,8 +123,8 @@ async def answer_question_stream(
 
     The agent answers directly by default and invokes its tools only when a
     question needs them: ``search_knowledge_base`` (RAG) for document content and
-    ``load_skill`` for a configured skill's full instructions. Events (in order,
-    as they occur):
+    the read-only skill file tools for a configured skill's full instructions.
+    Events (in order, as they occur):
 
     * ``sources`` - emitted in-band by the RAG tool (the retrieved docs).
     * ``token``    - one event per LLM chunk of the final answer.
@@ -153,13 +149,12 @@ async def answer_question_stream(
     # check_input may return a PII-masked copy of the query; use it downstream.
     query = input_guard.message
 
-    # ---- assemble the agent's tools (RAG + skill loader) and the agent ----
+    # ---- assemble the agent's tools (RAG) and the agent ----
     rag_tool = _make_rag_tool(space_id=space_id, k=k)
-    skill_catalogue = await _load_skill_catalogue(space_id)
-    skills_tool = _make_load_skill_tool(skill_catalogue)
+    skills_dir = space_skills_dir(space_id) if space_id is not None else None
 
     try:
-        agent = create_assistant(tools=[rag_tool, skills_tool])
+        agent = create_assistant(tools=[rag_tool], skills_dir=skills_dir)
     except Exception as exc:  # noqa: BLE001 - surface a generic safe message
         logger.error("Failed to create agent: %s", exc, exc_info=True)
         yield {
@@ -259,69 +254,9 @@ def _make_rag_tool(space_id: int | None, k: int) -> Any:
     )
 
 
-def _make_load_skill_tool(catalogue: dict[str, tuple[str, str]]) -> Any:
-    """Build a ``load_skill`` tool backed by the space's configured skills.
-
-    Progressive disclosure: the tool *description* lists every skill as
-    ``name: description`` so the model can discover what is available, and the
-    tool body returns the full ``body`` of the requested skill on demand.
-    """
-    available = "; ".join(f"{name}: {desc}" for name, (desc, _body) in catalogue.items())
-    description = (
-        "Load the full instructions for one of the user's saved skills when the "
-        "current request matches a skill's purpose. Load only the skill(s) you "
-        "actually need."
-    )
-    if available:
-        description += f"\n\nAvailable skills:\n{available}"
-
-    def _func(skill_name: str) -> str:
-        entry = catalogue.get(skill_name.strip().lower())
-        if entry is None:
-            names = ", ".join(catalogue) or "none"
-            return f"Skill '{skill_name}' not found. Available skills: {names}"
-        _desc, body = entry
-        return f"Loaded skill: {skill_name.strip().lower()}\n\n{body}"
-
-    return StructuredTool.from_function(
-        func=_func,
-        name=_TOOL_LOAD_SKILL,
-        description=description,
-    )
-
-
 # ---------------------------------------------------------------------------
 # Retrieval / helpers
 # ---------------------------------------------------------------------------
-
-
-async def _load_skill_catalogue(space_id: int | None) -> dict[str, tuple[str, str]]:
-    """Return ``{name: (description, body)}`` for the space's saved skills.
-
-    Uses the shared async session factory because the streaming response outlives
-    the request-scoped session. A read failure (e.g. no DB) yields an empty
-    catalogue so the RAG path still works.
-    """
-    if space_id is None:
-        return {}
-
-    try:
-        session_factory = get_session_factory()
-        async with session_factory() as session:
-            rows = (
-                (
-                    await session.execute(
-                        select(Skill).where(Skill.space_id == space_id).order_by(Skill.name)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-    except Exception:  # noqa: BLE001 - skills are an enhancement; never fatal
-        logger.warning("Failed to load skill catalogue for space %s", space_id, exc_info=True)
-        return {}
-
-    return {row.name.strip().lower(): (row.description, row.body) for row in rows}
 
 
 def _run_rag_retrieval(

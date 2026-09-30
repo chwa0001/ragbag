@@ -40,7 +40,7 @@ _FM_DELIMITER = "---"
 _AUDITED_FIELDS = ("description", "body", "license", "compatibility")
 
 
-def _space_skills_dir(space_id: int) -> Path:
+def space_skills_dir(space_id: int) -> Path:
     """Return the (created) skills directory for a space, as a resolved path."""
     base = Path(settings.data_directory).resolve() / "spaces" / str(space_id) / "skills"
     base.mkdir(parents=True, exist_ok=True)
@@ -103,7 +103,7 @@ async def save_skill(space_id: int, payload: SkillCreate, session: AsyncSession)
         raise ValueError(f"Space {space_id} not found or has been deleted.")
 
     # Resolve the on-disk location and guard against path traversal.
-    skills_dir = _space_skills_dir(space_id)
+    skills_dir = space_skills_dir(space_id)
     skill_dir = (skills_dir / payload.name).resolve()
     if not str(skill_dir).startswith(str(skills_dir) + os.sep):
         raise ValueError("Invalid skill path.")

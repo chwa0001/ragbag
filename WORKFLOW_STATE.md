@@ -1,5 +1,44 @@
 # Workflow State
 
+## Current Status (2026-09-30) — Native Deep Agents skill loading: COMPLETE & VERIFIED
+- **Task:** Replace the custom `load_skill` tool with Deep Agents' *native*
+  skill mechanism so skills are exposed through `SkillsMiddleware` + a read-only
+  `FilesystemMiddleware`, and the agent loads each `SKILL.md` on demand via its
+  built-in read-only file tools — no write/edit/delete/execute capability.
+- **Status: backend + tests complete and fully verified (all green).**
+- **`app/rag/chain.py`:** `create_assistant(tools, skills_dir=None)` now, when
+  `skills_dir` is set, builds a `FilesystemBackend(root_dir=skills_dir,
+  virtual_mode=True)` (all access confined to the space skills directory; `..` /
+  absolute / `~` traversal rejected) and calls
+  `create_deep_agent(**common, skills=["/"], backend=backend,
+  middleware=[FilesystemMiddleware(backend=backend, tools=["ls","read_file",
+  "glob","grep"])])`. `SkillsMiddleware` then lists every `<name>/SKILL.md` in
+  the confined dir and injects its metadata (name/description/path) into the
+  system prompt; `SYSTEM_PROMPT` updated to describe the read-only file tools.
+  When `skills_dir is None`, no skills are exposed.
+- **`app/services/rag_service.py`:** `answer_question_stream` now computes
+  `skills_dir = space_skills_dir(space_id)` (or `None`) and passes it to
+  `create_assistant(tools=[rag_tool], skills_dir=skills_dir)`. Removed the dead
+  `_make_load_skill_tool` + `_load_skill_catalogue` helpers, the `_TOOL_LOAD_SKILL`
+  constant, and the now-unused imports (`sqlalchemy.select`,
+  `app.db.models.Skill`, `app.db.session.get_session_factory`). Module/`answer_*`
+  docstrings updated to describe native skill loading.
+- **`app/services/skill_service.py`:** un-privatized `_space_skills_dir` →
+  `space_skills_dir` so `rag_service` can import it.
+- **Verification (2026-09-30, all green):**
+    - `uv run pytest tests/ -q` → 81 passed.
+    - `uv run ruff check app/rag/chain.py app/services/rag_service.py
+      app/services/skill_service.py` → All checks passed.
+    - `ast.parse` OK on all three; 0 non-multiple-of-4 leading-space lines, 0 tabs.
+    - 0 lingering references to `_make_load_skill_tool` / `_load_skill_catalogue`
+     / `_TOOL_LOAD_SKILL` anywhere in the repo.
+- **`AGENTS.md`:** Retrieval Pipeline section + the `## IMPORTANT` whitespace
+  note updated to the native skill-loading design and to require programmatic
+  leading-space measurement (never eyeball indentation / miscount the Read
+  tool's `N: ` display or `repr()`).
+- **Frontend:** no change — the NDJSON event contract is unchanged; skills are
+  now loaded inside the agent loop, not via a stream event.
+
 ## Current Status (2026-09-29) — RAG-as-tool agent: COMPLETE & VERIFIED
 - **Task:** Default chat answers from the model's own general knowledge; RAG is a
   callable tool (`search_knowledge_base`) the model invokes only when a question

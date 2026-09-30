@@ -90,19 +90,26 @@ Persist vectors in ChromaDB.
 Default chat answers directly from the model's own general knowledge. RAG is a
 **tool** (`search_knowledge_base`) the model calls *only* when a question
 genuinely needs the user's ingested documents — it is not forced on every turn.
-A second tool, `load_skill`, provides progressive-disclosure loading of the
-space's saved Agent Skills.
+Skills are loaded **natively** (no custom `load_skill` tool): the space's saved
+Agent Skills on disk are exposed through Deep Agents' `SkillsMiddleware` + a
+read-only `FilesystemMiddleware`, and the agent loads a skill's full instructions
+on demand via its built-in read-only file tools (`ls` / `read_file` / `glob` /
+`grep`).
 
-The assistant is built by `app/rag/chain.py::create_assistant(tools)`, which
-returns a Deep Agents agent (`deepagents.create_deep_agent`, built on LangGraph)
-bound to a `ChatOllama`, the given tools, and a system prompt. The service
+The assistant is built by `app/rag/chain.py::create_assistant(tools, skills_dir)`,
+which returns a Deep Agents agent (`deepagents.create_deep_agent`, built on
+LangGraph) bound to a `ChatOllama`, the given tools, and a system prompt. When
+`skills_dir` is set, `create_deep_agent` is given `skills=["/"]` + a
+`FilesystemBackend(root_dir=skills_dir, virtual_mode=True)` + a read-only
+`FilesystemMiddleware`, so `SkillsMiddleware` lists every `<name>/SKILL.md` in
+that confined directory. The service
 (`app/services/rag_service.py::answer_question_stream`) drives it with
 `astream(..., stream_mode=["messages", "custom"], version="v2")`:
 
 1. User query (after the input guardrail).
 2. The agent decides, per turn, whether to call `search_knowledge_base`
-   (similarity search → top-k retrieval from the space-scoped vector store)
-   and/or `load_skill`, then answers.
+    (similarity search → top-k retrieval from the space-scoped vector store)
+   and/or read a skill file, then answers.
 3. The RAG tool emits the retrieved documents in-band as a `sources` stream
    event (via `get_stream_writer`) so the client can show citations while the
    model continues.
@@ -444,7 +451,11 @@ Always prefer local-first, production-ready, and maintainable implementations.
 
 Whitespace is syntax in Python, YAML, and configuration files. An edit is not complete until the file has been re-read and validated.
 
-1. Never infer indentation from rendered text, HTML, Markdown, diffs, chat transcripts, or the Read tool’s `N: <content>` display. Inspect the actual file using `repr()`, a raw read, or equivalent tooling.
+1. **NEVER eyeball indentation.** Never infer the number of leading spaces by visually counting characters in the Read tool’s `N: <content>` display, in a `repr()` dump, in a diff, or in any rendered text/markdown. This is the single most common cause of a wrong edit (e.g. claiming a line has 5 leading spaces when it actually has 4). Instead, **measure programmatically**:
+   ```python
+   lead = len(line) - len(line.lstrip(' '))  # exact leading-space count
+   ```
+   and assert `lead % 4 == 0` for Python. If a count looks surprising, print the number — never trust your own visual count.
 2. Make minimal edits. Preserve leading whitespace byte-for-byte unless correcting invalid indentation.
 3. After every edit:
    - Re-read the modified file from disk.
