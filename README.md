@@ -129,6 +129,25 @@ curl -X POST http://localhost:8000/api/v1/chat \
       -d '{"message": "What is RAG?"}'
 ```
 
+## Agent Tools
+
+By default the assistant answers from its own general knowledge and only invokes a
+tool when a question genuinely needs it.
+
+- **`search_knowledge_base`** — retrieves relevant passages from the user's
+  ingested documents (RAG). The model calls it only for questions that need the
+  user's own documents.
+- **`calculate`** — safely evaluates a numeric/math expression via the sandboxed
+  [numexpr](https://github.com/pydata/numexpr) engine (addition, multiplication,
+  powers, `sqrt`, `log`, trigonometry, etc.). The model calls it only for genuine
+  numeric computation, e.g. `(3 + 4) * sqrt(9) / 100`. `numexpr` has no access to
+  Python builtins or attribute access, so a model-supplied expression cannot escape
+  the sandbox; oversized or malformed expressions return a safe error (no raw
+  traceback). Controlled by `CALCULATE_ENABLED` (default `true`) and `CALC_MAX_LENGTH`
+  (default `4096`).
+
+<!-- `search_web` (Firecrawl) is planned but not yet implemented. -->
+
 ## Guardrails
 
 Input and output guardrails are powered by [Guardrails-AI](https://github.com/guardrails-ai/guardrails)
@@ -209,8 +228,10 @@ All variables are read from `.env` (see `.env.example` for the template).
 | `GUARDRAIL_OUTPUT_BANNED_SUBSTRINGS` | `secret,password`   | Comma-separated substrings blocked in output  |
 | `GUARDRAIL_INPUT_BLOCKED_PATTERNS` | _(empty)_        | Comma-separated regex patterns blocked in input |
 | `GUARDRAIL_OUTPUT_BLOCKED_PATTERNS` | _(empty)_        | Comma-separated regex patterns blocked in output |
-| `GUARDRAIL_INPUT_MAX_TOKENS` | `8192`                 | Max input length (characters) for the `TokenLimit` validator |
-| `GUARDRAIL_BLOCKED_MESSAGE` | _(default)_       | Message returned when a guardrail blocks I/O   |
+| `GUARDRAIL_INPUT_MAX_TOKENS` | `8192`                  | Max input length (characters) for the `TokenLimit` validator |
+| `GUARDRAIL_BLOCKED_MESSAGE` | _(default)_        | Message returned when a guardrail blocks I/O    |
+| `CALCULATE_ENABLED`      | `true`                      | Enable/disable the `calculate` (numexpr) agent tool  |
+| `CALC_MAX_LENGTH`          | `4096`                    | Max expression length (characters) for `calculate` |
 
 ## Project Structure
 

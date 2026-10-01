@@ -23,6 +23,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import StructuredTool
 from langgraph.config import get_stream_writer
 
+from app.config import settings
 from app.models.chat import ChatMessage
 from app.rag.chain import create_assistant
 from app.rag.pipeline import (
@@ -34,12 +35,14 @@ from app.rag.pipeline import (
     persist_vector_store,
     search_vector_store,
 )
+from app.services.calculation_service import evaluate_expression
 from app.services.guardrail_service import check_input, check_output
 from app.services.skill_service import space_skills_dir
 
 logger = logging.getLogger(__name__)
 
 _TOOL_RAG = "search_knowledge_base"
+_TOOL_CALCULATE = "calculate"
 
 
 def ingest_documents(
@@ -160,12 +163,14 @@ async def answer_question_stream(
     # check_input may return a PII-masked copy of the query; use it downstream.
     query = input_guard.message
 
-    # ---- assemble the agent's tools (RAG) and the agent ----
-    rag_tool = _make_rag_tool(space_id=space_id, k=k)
+        # ---- assemble the agent's tools (RAG + calculate) and the agent ----
+    tools = [_make_rag_tool(space_id=space_id, k=k)]
+    if settings.calculate_enabled:
+        tools.append(_make_calculate_tool())
     skills_dir = space_skills_dir(space_id) if space_id is not None else None
 
     try:
-        agent = create_assistant(tools=[rag_tool], skills_dir=skills_dir)
+        agent = create_assistant(tools=tools, skills_dir=skills_dir)
     except Exception as exc:  # noqa: BLE001 - surface a generic safe message
         logger.error("Failed to create agent: %s", exc, exc_info=True)
         yield {
@@ -253,6 +258,7 @@ def _make_rag_tool(space_id: int | None, k: int) -> Any:
     """
 
     def _func(query: str, k: int = 4) -> str:
+        logger.info("RAG Tool is called with query: %s", query)
         docs = _run_rag_retrieval(query, k=k, space_id=space_id)
         sources = _format_sources(docs)
         # Emit the sources in-band via the agent's custom stream channel.
@@ -265,14 +271,38 @@ def _make_rag_tool(space_id: int | None, k: int) -> Any:
         description=(
             "Search the user's knowledge base (uploaded documents) for relevant "
             "passages. Call this only when the question genuinely requires the "
-            "user's own documents; do not call it for general knowledge."
+             "user's own documents; do not call it for general knowledge."
+          ),
+      )
+
+
+def _make_calculate_tool() -> StructuredTool:
+    """Build a ``calculate`` tool that safely evaluates a numeric expression.
+
+    The model supplies a numeric expression string (for example
+    ``(3 + 4) * sqrt(9) / 100``); ``evaluate_expression`` evaluates it via the
+    sandboxed ``numexpr`` engine and we return a short, model-readable string.
+    Errors return a safe message (no traceback) so a malformed expression never
+    crashes the agent turn.
+    """
+
+    def _func(expression: str) -> str:
+        logger.info("Calculate Tool is called with expression: %s",expression)
+        result = evaluate_expression(expression)
+        if result["status"] == "success":
+            return f"{expression} = {result['value']}"
+        return f"Could not calculate '{expression}': {result['error']}"
+
+    return StructuredTool.from_function(
+        func=_func,
+        name=_TOOL_CALCULATE,
+        description=(
+            "Evaluate a numeric/math expression (addition, multiplication, "
+            "powers, square roots, trigonometry, etc.) and return the result. "
+            "Call this only for genuine arithmetic/numeric computation; do not "
+            "call it for general knowledge."
         ),
     )
-
-
-# ---------------------------------------------------------------------------
-# Retrieval / helpers
-# ---------------------------------------------------------------------------
 
 
 def _run_rag_retrieval(

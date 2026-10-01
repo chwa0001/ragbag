@@ -1,5 +1,235 @@
 # Workflow State
 
+# Workflow State
+
+## Current Status (2026-10-01) — `calculate` tool (numexpr): COMPLETE & VERIFIED
+- **Task:** Add a `calculate` agent tool that safely evaluates a numeric
+   expression via `numexpr` (sandboxed), so the agent can do on-demand
+  arithmetic (e.g. `(3 + 4) * sqrt(9) / 100`).
+- **Status: backend + config + tests complete and fully verified (all green).**
+- **`app/services/calculation_service.py` (new):** `evaluate_expression(expr) ->
+  {status, value, error}`. Wraps `numexpr.evaluate` (verified API). Caps
+  expression length at `settings.calc_max_length`; rejects non-`str`/empty/oversized
+  input; catches all exceptions and returns a safe error message (never leaks a
+  raw traceback). Coerces the 0-d `numexpr`/numpy result to a native Python
+  scalar via a helper.
+- **`app/services/rag_service.py`:** new `_make_calculate_tool()` builds a
+  `StructuredTool` (name `calculate`, one `expression: str` arg) whose body calls
+  `evaluate_expression` and returns a short, model-readable string
+  (`"<expr> = <value>"` on success, `"Could not calculate '<expr>': <err>"` on
+  failure). `answer_question_stream` assembles `tools = [_make_rag_tool(...)]` and
+  appends `_make_calculate_tool()` when `settings.calculate_enabled` is true.
+- **`app/rag/chain.py`:** `SYSTEM_PROMPT` now lists the `calculate` tool and
+  guides the model to use it only for genuine numeric computation.
+- **`app/config/__init__.py` + `.env.example`:** `CALCULATE_ENABLED` (bool, default
+  `true`) and `CALC_MAX_LENGTH` (int, default `4096`).
+- **`pyproject.toml`:** added `numexpr` via `uv add` (numexpr==2.14.2).
+- **`tests/test_calculation_service.py` (new, 20 tests):** valid arithmetic,
+  math functions (sqrt/log/sin), edge cases (empty, whitespace, oversized,
+  malformed), and sandbox isolation (no `__import__`/`os`/`eval`/attribute access
+  → all return a safe error, no traceback leakage).
+- **Verification (2026-10-01, all green):**
+  - `uv run pytest tests/ -q` → 103 passed (83 prior + 20 new).
+  - `uv run ruff check app/ ... tests/test_calculation_service.py` → All checks passed.
+  - `uv run mypy app/services/calculation_service.py` → Success, no issues.
+  - `ast.parse` OK on all changed modules; 0 non-multiple-of-4 leading-space lines,
+    0 tabs in the new files.
+  - Smoke test: `_make_calculate_tool().invoke(...)` returns
+    `"(3 + 4) * sqrt(9) / 100 = 0.21"`, `"2 ** 10 = 1024"`, and a safe error for
+    `'__import__("os")'`.
+- **Note:** The pre-existing `chain.py` mypy errors (33) and the
+  `tests/test_rag_service.py` ruff import-sort error are unrelated to this change
+  (present before it; touched by no code in this task).
+- **Remaining (per the 2026-10-01 plan):** the `search_web` (Firecrawl) tool is
+  not implemented (deferred by request).
+
+## Plan (2026-10-01) — Two new agent tools: `calculate` (numexpr) + `search_web` (Firecrawl)
+
+> **Status: PLAN ONLY (not implemented).** This section records the design the
+> user requested. Locked decisions are marked **LOCKED**; items that still need a
+> user choice are listed under **Open questions** with a recommended default.
+> Implementation starts only after the open questions are answered.
+
+### Goal
+Add two more tools the same way `search_knowledge_base` was added — as
+**LangChain `StructuredTool` objects** the Deep Agents agent can invoke (not
+standalone MCP servers). Both are space-scoped and added to the agent's tool
+list in `app/services/rag_service.py::answer_question_stream`.
+
+1. **`calculate`** — evaluate a math expression string using
+   [`pydata/numexpr`](https://github.com/pydata/numexpr), so the agent can do
+   arithmetic/numeric computation on demand (e.g. "(3 + 4) * sqrt(9) / 100").
+2. **`search_web`** — connect to the **local Firecrawl server at
+   `localhost:3002`**, search/scrape the web, and **save the relevant
+   document(s) into the space folder** (so they become part of that space's
+   knowledge base, retrievable by `search_knowledge_base` afterwards).
+
+### Tool 1 — `calculate` (numexpr)  ✅ IMPLEMENTED (2026-10-01; see status block above)
+> **Implemented.** Built inline in `app/services/rag_service.py` (not the planned
+> `app/rag/tools.py`), consistent with the existing `_make_rag_tool`. See the
+> `## Current Status (2026-10-01) — calculate tool` block at the top for details.
+- **What:** a tool that takes an expression string and returns the computed
+  numeric result (or an error message on malformed/oversized input).
+- **How:**
+    - New file `app/services/calculation_service.py` (or
+      `app/services/numexpr_service.py`) with `evaluate_expression(expr: str) ->
+      dict` returning `{status, value, error}`. Wrap `numexpr.evaluate`
+      (verified API: `import numexpr; numexpr.evaluate(expr)`).
+    - `app/rag/tools.py` (new) — build the `StructuredTool`
+      `calculate` via `StructuredTool.from_function`, exposing a single
+      `expression: str` arg; return a short string the model can read.
+    - Wire into `answer_question_stream`: add `calculate` to the
+      `tools=[...]` list passed to `create_assistant`.
+    - Update `SYSTEM_PROMPT` in `app/rag/chain.py` to describe the new tool and
+      when to use it (only for genuine arithmetic/numeric computation).
+- **Security / robustness:**
+    - numexpr is **sandboxed** (no Python builtins), but still cap expression
+      length (e.g. reject > 4096 chars → reuse `GUARDRAIL_INPUT_MAX_TOKENS` or a
+      new `CALC_MAX_LENGTH`) and catch exceptions → return a safe "invalid
+      expression" message; never leak raw tracebacks.
+    - `numexpr` is added via **`uv add numexpr`** (per the uv-only rule).
+- **New config:** optional `CALCULATE_ENABLED=true` and `CALC_MAX_LENGTH=4096`
+   (defaults; documented in `.env.example`).
+
+### Tool 2 — `search_web` (Firecrawl, local server `localhost:3002`)
+- **What:** a tool that queries the local Firecrawl HTTP API to search/scrape
+  the web, then **persists the relevant document into the space folder** and
+  **ingests it into ChromaDB** (idempotently, like `/ingest`).
+- **Confirmed Firecrawl HTTP contract** (probed against the live server at
+   `localhost:3002` on 2026-10-01):
+    - `POST /v1/search` body `{"query", "limit", "scrapeOptions":{"formats":["markdown"]}}`
+      → `{"success": true, "data": [{url, title, description, markdown, metadata}]}`.
+      (Note: `scrape` / `scrape_options` are **rejected** — only `scrapeOptions`
+      is accepted.)
+    - `POST /v1/scrape` body `{"url", "formats": ["markdown"]}` →
+      `{"success": true, "data": {markdown, metadata:{url, title, ...}}}`.
+- **How:**
+    - `app/services/firecrawl_service.py` (new) — a thin **`httpx`** (or
+      `requests`) HTTP client wrapper:
+       `search(query, limit) -> list[SearchHit]` and
+       `scrape(url) -> {markdown, url, title}`. Uses an `httpx.Client` against
+       `settings.firecrawl_base_url`. Handle `success=false`, non-200, and
+       timeouts with a safe empty/`error` result (no raw traceback).
+    - New file `app/rag/tools.py` (shared) — build the `search_web`
+      `StructuredTool` via `StructuredTool.from_function`. Args: `query: str`,
+      optional `limit: int`, optional `scrape: bool` (whether to scrape top
+      result(s) for full text). On call:
+       1. call `firecrawl_service.search(query, limit)` (with
+          `scrapeOptions.formats=["markdown"]` so each hit already carries
+          `markdown`);
+       2. turn the relevant hit(s) into a Markdown file and **save it into the
+          space folder**: `<DATA_DIRECTORY>/spaces/<space_id>/documents/web-
+          <slug>.md` (the same dir the `/ingest` route uses — see
+          `app/api/routes.py:158-162`);
+       3. **ingest it** via `app/rag/pipeline.py::ingest_file(path, space_id)`
+          so it becomes retrievable by `search_knowledge_base`;
+       4. persist a `Document` row (mirror the `/ingest` route,
+          `app/api/routes.py:180-192`) so the KB listing shows the saved web doc;
+       5. emit an in-band `sources` event (like the RAG tool, via
+          `get_stream_writer`) with the saved file + URL for citation;
+       6. return a short summary (title + a snippet + the saved filename) as the
+          ToolMessage.
+    - Wire into `answer_question_stream`: the `search_web` tool needs
+      `space_id`, so build it inside `answer_question_stream` exactly like
+      `_make_rag_tool` (closure over `space_id`), and add it to the
+      `tools=[...]` list passed to `create_assistant`.
+    - Update `SYSTEM_PROMPT` in `app/rag/chain.py` to describe `search_web` and
+      when to use it (only when the answer needs up-to-date / external info not
+      in the user's documents).
+- **Saving into the space folder — reuse existing plumbing (LOCKED approach):**
+    - Reuse `space_documents_dir` logic:
+      `Path(settings.data_directory).resolve() / "spaces" / str(space_id) /
+      "documents"`, with the same **path-traversal guard** as `/ingest`
+      (`app/api/routes.py:165`).
+    - Reuse `ingest_file(path, space_id)` from `app/rag/pipeline.py` (stamps
+      space-scoped `source = sp_<space_id>/<filename>` + scalar `space_id`
+      metadata) — so the saved web doc is automatically retrievable by
+      `search_knowledge_base`.
+    - Reuse the `Document`-row insert + a `Transaction`/`TransactionChange` audit
+      entry (mirror `/ingest` route) so the saved web doc is tracked and
+      survives in the audit log; on re-save of the same URL, `ingest_file` is
+      idempotent (replaces prior chunks for that source), so no duplicates.
+- **Security / robustness:**
+    - Validate `query`/`url` (non-empty; cap length; reject empty).
+    - `httpx` timeout + retry-off; on failure return a safe `error` string;
+      never leak the Firecrawl server URL or raw tracebacks to the model.
+    - Slugify the saved filename from the URL title (reuse the same
+      filename-sanitization the `/ingest` route applies) to block traversal.
+    - The saved file is **Markdown (.md)** so `ingest_file`/`load_file`
+      (which already handles `.md` and `.pdf`) accepts it — no loader change
+      needed.
+
+### Wiring summary (both tools)
+- `answer_question_stream` (in `app/services/rag_service.py`) becomes the single
+  place that assembles `tools=[rag_tool, calculate_tool, search_web_tool]` and
+  passes them to `create_assistant`. Each tool is built via a small factory
+  (`_make_rag_tool` already exists; add `_make_calculate_tool`,
+  `_make_search_web_tool`) — `search_web` needs `space_id` (closure), matching
+  the RAG tool.
+- `app/rag/chain.py::SYSTEM_PROMPT` gains two more bullet lines describing the
+  new tools and their "only use when …" guidance (mirroring the existing RAG +
+  skill guidance).
+- `app/rag/tools.py` (new, optional) — if we centralize tool construction here
+  instead of inline in `rag_service.py`; decide in open questions.
+
+### New config (add to `.env.example`, `app/config/__init__.py`)
+- `FIRECRAWL_BASE_URL=http://localhost:3002`  (LOCKED: new setting, default is
+  the local server).
+- `FIRECRAWL_SEARCH_LIMIT=5` (optional default top-k for search hits).
+- `FIRECRAWL_ENABLE=true` / `CALCULATE_ENABLE=true` (optional feature toggles;
+  if disabled, the tool is omitted from the agent's tool list).
+- `CALC_MAX_LENGTH=4096` (optional cap for numexpr expressions).
+- **Docker (LOCKED, per user's choice):** add `FIRECRAWL_BASE_URL:
+  http://host.docker.internal:3002` to the `backend` service's `environment`
+  block in `docker-compose.yml` (mirrors how `OLLAMA_BASE_URL` is overridden to
+  `host.docker.internal`), so the backend container reaches the host's Firecrawl
+  server. Local `uvicorn` uses `http://localhost:3002` from `.env`.
+
+### New dependency
+- `uv add numexpr` (LOCKED — the only new package; `httpx` is already a
+  dependency for the Firecrawl HTTP client).
+
+### Tests (pytest, mirror existing style)
+- `tests/test_calculation_service.py` — valid expr → value; malformed /
+  oversized / empty → error dict; sandboxed (no `__import__` / attribute
+  access).
+- `tests/test_firecrawl_service.py` — patch `httpx.Client` (or the httpx
+  calls) to return the confirmed JSON shapes; assert `search`/`scrape` parse
+  `data`; `success=false` and timeout → safe error result.
+- `tests/test_rag_service.py` (extend) — assert the new tools are added to the
+  agent tool list and the stream still produces `token`/`sources`/`done`; patch
+  `create_assistant` as the existing tests do.
+- Verify existing 81 tests stay green.
+
+### Verification (after implementation)
+- `uv run ruff check . && uv run ruff format --check . && uv run mypy app/ &&
+   uv run pytest tests/ -q`
+- `ast.parse` all new/modified modules; 0 non-multiple-of-4 leading-space lines;
+   0 tabs.
+- Live smoke test: run the server, call the agent with an arithmetic question
+   (`calculate`) and a "search the web for X" question (`search_web`), confirm a
+   `web-*.md` file appears under `shared_volumes/data/spaces/<id>/documents/` and
+   is retrievable via `search_knowledge_base`.
+
+### Open questions (need user confirmation before coding)
+1. **Tool-call granularity for `search_web`**: one call = search + auto-save +
+   auto-ingest (recommended), or two separate tools (`search_web` returns
+   results; a separate `save_web_doc` tool persists a chosen URL)? Recommend the
+   single all-in-one tool to keep the model's turns simple.
+2. **Filename/slug scheme** for the saved file: `web-<slug-from-title>.md`
+   (recommended) vs a date-stamped name vs the URL hash. (Same URL re-saved →
+   idempotent replace of the same file, recommended.)
+3. **How many search hits to save**: only the top result (recommended), or all
+   `limit` hits? Also: scrape the top hit's full page (`/v1/scrape`) for richer
+   text, or use the markdown already returned by `/v1/search`'s
+   `scrapeOptions`?
+4. **Tool file layout**: keep tool factories inline in
+   `app/services/rag_service.py` (matches the current `_make_rag_tool`), or move
+   all three into a new `app/rag/tools.py`? Recommend inline (consistent with
+   current code) unless the user prefers the new module.
+5. **Feature toggles**: include `FIRECRAWL_ENABLE` / `CALCULATE_ENABLE` to
+   disable a tool without code changes (recommended), or always-on?
+
 ## Current Status (2026-09-30) — Conversation context + thinking display: COMPLETE & VERIFIED
 - **Task:** (1) Pass conversation `history` (prior turns) to the deep agent so it
   is aware of the conversation; (2) surface the model's reasoning as a `thinking`

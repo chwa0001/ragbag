@@ -41,6 +41,13 @@ class Settings(BaseSettings):
     # Docker override (docker-compose.yml): postgresql+asyncpg://...
     database_url: str = "sqlite+aiosqlite:///./data/agent.db"
 
+    # calculate tool (numexpr, sandboxed arithmetic evaluation)
+    # Enable/disable the `calculate` tool without a code change. When False, the
+    # tool is omitted from the agent's tool list.
+    calculate_enabled: bool = True
+    # Maximum length (in characters) of an expression `calculate` will evaluate.
+    calc_max_length: int = 4096
+
     # Logging configuration
     log_level: str = "INFO"
 
