@@ -1,10 +1,12 @@
 """FastAPI routes for the RAG chatbot API."""
 
+import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -93,9 +95,12 @@ async def chat(
     500s, since the 200 response has already begun streaming.
     """
     return StreamingResponse(
-         _stream_response(body.message, space_id, body.history),
-        media_type="application/x-ndjson",
-      )
+           _iter_with_disconnect(
+               request,
+               lambda: _stream_response(body.message, space_id, body.history),
+           ),
+         media_type="application/x-ndjson",
+        )
 
 
 async def _stream_response(
@@ -123,6 +128,43 @@ async def _stream_response(
             + "\n"
         )
         yield json.dumps({"type": "done"}, ensure_ascii=False) + "\n"
+
+
+async def _iter_with_disconnect(
+    request: Request,
+    factory: Callable[[], AsyncIterator[Any]],
+) -> AsyncIterator[Any]:
+    """Wrap an upstream async iterator so a client disconnect cancels generation.
+
+    Starlette's ``StreamingResponse`` does not cancel the underlying generator when
+    the client hangs up, so a long model call keeps running (and keeping "thinking"
+    tokens) after the user stops. This runs a disconnect watchdog concurrently with
+    pulling each chunk: the moment ``request.is_disconnected()`` returns true, the
+    in-flight pull is cancelled and the upstream generator is ``aclose``d, which
+    tears down the LLM call.
+    """
+    upstream = factory()
+    puller = upstream.__aiter__()
+    try:
+        while True:
+            pending = asyncio.ensure_future(puller.__anext__())
+            while not pending.done():
+                if await request.is_disconnected():
+                    pending.cancel()
+                    with contextlib.suppress(Exception, asyncio.CancelledError):
+                        await pending
+                    return
+                await asyncio.sleep(0.05)
+            try:
+                value = pending.result()
+            except StopAsyncIteration:
+                return
+            yield value
+    finally:
+        aclose = getattr(upstream, "aclose", None)
+        if aclose is not None:
+            with contextlib.suppress(Exception, asyncio.CancelledError):
+                await aclose()
 
 
 @router.post(

@@ -7,6 +7,7 @@ export function useChat() {
   const [error, setError] = useState<string | null>(null);
   const assistantIndexRef = useRef<number>(-1);
   const messagesRef = useRef<Message[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -29,20 +30,24 @@ export function useChat() {
 
     const patchAssistant = (updater: (m: Message) => Message) =>
       setMessages((prev) =>
-         prev.map((m, i) => (i === assistantIndexRef.current ? updater(m) : m)),
-       );
+          prev.map((m, i) => (i === assistantIndexRef.current ? updater(m) : m)),
+        );
+
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
       const history = messagesRef.current
-        .filter((m) => m.content.trim() && !m.pending)
-        .map((m) => ({ role: m.role, content: m.content }));
+          .filter((m) => m.content.trim() && !m.pending)
+          .map((m) => ({ role: m.role, content: m.content }));
       const response = await fetch(
-         `${API_BASE}/chat?space_id=${encodeURIComponent(spaceId)}`,
-         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: userMessage.content, history }),
-         },
+          `${API_BASE}/chat?space_id=${encodeURIComponent(spaceId)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: userMessage.content, history }),
+            signal: controller.signal,
+          },
         );
 
       if (!response.ok) throw new Error('Failed to get response');
@@ -63,18 +68,31 @@ export function useChat() {
             buffer = buffer.slice(newlineIdx + 1);
             if (!line) continue;
             patchAssistant(handleEvent(line));
-          }
+           }
         }
         if (done) break;
-      }
+       }
      } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setMessages((prev) =>
+         prev
+             .map((m) => (m === assistantMessage ? { ...m, pending: false } : m))
+             .filter((m) => !(m === assistantMessage && !m.content.trim())),
+         );
+        return;
+        }
       setError(err instanceof Error ? err.message : 'Unknown error');
       setMessages((prev) => prev.filter((m) => m !== userMessage && m !== assistantMessage));
      } finally {
+      abortRef.current = null;
       assistantIndexRef.current = -1;
       setLoading(false);
-    }
-  }, [loading]);
+     }
+    }, [loading]);
+
+  const stopGeneration = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
 
   const addMessage = useCallback((message: Message) => {
     setMessages((prev) => [...prev, message]);
@@ -87,7 +105,7 @@ export function useChat() {
 
   const clearError = useCallback(() => setError(null), []);
 
-  return { messages, loading, error, sendMessage, addMessage, clearMessages, clearError };
+  return { messages, loading, error, sendMessage, stopGeneration, addMessage, clearMessages, clearError };
 }
 
 function handleEvent(line: string): (m: Message) => Message {

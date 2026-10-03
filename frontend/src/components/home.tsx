@@ -3,7 +3,6 @@ import {
   Box,
   TextField,
   Button,
-  CircularProgress,
   Snackbar,
   Alert,
   Paper,
@@ -16,6 +15,7 @@ import {
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import SendIcon from '@mui/icons-material/Send';
+import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import MenuIcon from '@mui/icons-material/Menu';
@@ -56,10 +56,11 @@ export default function Chat() {
     loading,
     error: chatError,
     sendMessage,
+    stopGeneration,
     addMessage,
     clearMessages,
     clearError,
-  } = useChat();
+   } = useChat();
 
   const kb = useKnowledgeBase(selectedSpaceId);
   const skills = useSkills(selectedSpaceId);
@@ -310,21 +311,39 @@ export default function Chat() {
                 '& .MuiOutlinedInput-root:focus .MuiOutlinedInput-notchedOutline': { borderColor: 'primary.main' },
               }}
             />
-            <IconButton
-              onClick={handleSend}
-              disabled={loading || kb.uploading || !input.trim() || selectedSpaceId == null}
-              aria-label={loading ? 'Sending…' : 'Send message'}
-              sx={{
-                borderRadius: 2,
-                bgcolor: 'primary.main',
-                color: '#fff',
-                '&:hover': { bgcolor: 'primary.dark' },
-                '&:disabled': { bgcolor: 'action.disabledBackground', color: 'text.disabled' },
-                mt: 0.5,
-              }}
-            >
-              {loading ? <CircularProgress size={20} sx={{ color: '#fff' }} /> : <SendIcon />}
-            </IconButton>
+              {loading ? (
+                <Tooltip title="Stop generating" placement="top">
+                  <IconButton
+                   onClick={stopGeneration}
+                   aria-label="Stop generating"
+                   sx={{
+                     borderRadius: 2,
+                     bgcolor: 'error.main',
+                     color: '#fff',
+                     '&:hover': { bgcolor: 'error.dark' },
+                     mt: 0.5,
+                    }}
+                  >
+                    <StopCircleOutlinedIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              ) : (
+                <IconButton
+                 onClick={handleSend}
+                 disabled={kb.uploading || !input.trim() || selectedSpaceId == null}
+                 aria-label="Send message"
+                 sx={{
+                   borderRadius: 2,
+                   bgcolor: 'primary.main',
+                   color: '#fff',
+                   '&:hover': { bgcolor: 'primary.dark' },
+                   '&:disabled': { bgcolor: 'action.disabledBackground', color: 'text.disabled' },
+                   mt: 0.5,
+                  }}
+                >
+                  <SendIcon />
+                </IconButton>
+              )}
           </Box>
         </Paper>
       </Box>

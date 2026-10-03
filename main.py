@@ -1,6 +1,8 @@
 """FastAPI application entry point."""
 
 import logging
+import uvicorn
+
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -101,3 +103,11 @@ async def spa_fallback(full_path: str) -> FileResponse:
 logger.info("FastAPI application initialized on %s:%d", settings.host, settings.port)
 if not settings.rag_api_key:
     logger.warning("RAG_API_KEY is not set; API authentication is disabled.")
+
+if __name__ == "__main__":
+    uvicorn.run(
+    "main:app",
+    host="0.0.0.0",
+    port=8000,
+    reload=True
+    )
