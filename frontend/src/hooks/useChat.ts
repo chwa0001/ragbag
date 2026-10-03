@@ -8,6 +8,7 @@ export function useChat() {
   const assistantIndexRef = useRef<number>(-1);
   const messagesRef = useRef<Message[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const cancelledRef = useRef(false);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -27,6 +28,7 @@ export function useChat() {
       });
     setLoading(true);
     setError(null);
+    cancelledRef.current = false;
 
     const patchAssistant = (updater: (m: Message) => Message) =>
       setMessages((prev) =>
@@ -72,14 +74,16 @@ export function useChat() {
         }
         if (done) break;
        }
-     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        setMessages((prev) =>
-         prev
-             .map((m) => (m === assistantMessage ? { ...m, pending: false } : m))
-             .filter((m) => !(m === assistantMessage && !m.content.trim())),
-         );
-        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          if (!cancelledRef.current) {
+            setMessages((prev) =>
+             prev
+                  .map((m) => (m === assistantMessage ? { ...m, pending: false } : m))
+                  .filter((m) => !(m === assistantMessage && !m.content.trim())),
+            );
+          }
+          return;
         }
       setError(err instanceof Error ? err.message : 'Unknown error');
       setMessages((prev) => prev.filter((m) => m !== userMessage && m !== assistantMessage));
@@ -91,7 +95,17 @@ export function useChat() {
     }, [loading]);
 
   const stopGeneration = useCallback(() => {
+    const idx = assistantIndexRef.current;
+    assistantIndexRef.current = -1;
+    cancelledRef.current = true;
     abortRef.current?.abort();
+    abortRef.current = null;
+    setMessages((prev) =>
+      prev
+        .map((m, i) => (i === idx ? { ...m, pending: false } : m))
+        .filter((m, i) => !(i === idx && !m.content.trim())),
+    );
+    setLoading(false);
   }, []);
 
   const addMessage = useCallback((message: Message) => {
