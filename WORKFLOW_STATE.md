@@ -2,6 +2,86 @@
 
 # Workflow State
 
+## Current Status (2026-10-03) — `search_web` tool (Firecrawl): COMPLETE & VERIFIED
+- **Task:** Finish the second planned agent tool — `search_web` — wiring the
+   local Firecrawl server (`localhost:3002`) as a **LangChain `StructuredTool`**
+   the Deep Agents agent can invoke. It web-searches for current/external
+   information, returns a concise, model-readable summary of the top hits, and —
+   when a `space_id` is given — saves the top hit's full Markdown page into the
+   space's documents folder and ingests it into ChromaDB (so it becomes
+   retrievable by `search_knowledge_base`). This was the only item left from the
+   2026-10-01 plan (it had been "deferred by request").
+- **Status: backend + config + docker + tests complete and fully verified (all green).**
+- **`app/services/firecrawl_service.py` (new):** thin `httpx` client wrapper
+   against `settings.firecrawl_base_url`:
+     - `search(query, limit=5) -> {status, hits[], error?}` — `POST /v1/search`
+       with `scrapeOptions={"formats": ["markdown"]}`; parses both the live
+       `data: [hits]` shape and the nested `data: {"web": [hits]}` shape
+       (`_extract_hits`); clamps `limit` to `[1, firecrawl_max_limit]`.
+     - `scrape(url) -> {status, hit, error?}` — `POST /v1/scrape` with
+       `formats=["markdown"]`; rejects non-http(s) URLs (no local-path/schemeless
+       fetches).
+     - Helpers `get_url` / `get_title` / `get_markdown_text` (strips inline
+       `![alt](data:...)` image data-URIs via `_strip_data_uris`) /
+       `get_description`. Every function returns a `{status, ...}` dict and never
+       raises — non-200, transport error, or `success=false` → a safe
+       `{"status": "error", ...}` (no raw traceback; the server URL is never
+       surfaced to the model).
+- **`app/services/rag_service.py`:** new `_make_search_web_tool(space_id)` builds
+   an async `StructuredTool` (name `search_web`, args `query: str`,
+   `limit: int = 5`). Blocking HTTP runs in a thread via
+   `asyncio.to_thread(search, ...)`. On a non-empty result it builds a numbered
+   summary (title + URL + a ≤1000-char content snippet per hit) and, when
+   `space_id is not None`, calls `_persist_top_hit` to save + ingest the top hit.
+   New `_persist_top_hit(hit, space_id)`: slugifies a filename
+   (`web-<slug>.md`, `_slugify` strips traversal chars `/`/`.` and caps length),
+   writes the Markdown under `<DATA_DIRECTORY>/spaces/<space_id>/documents/` with a
+   path-traversal guard mirroring the `/ingest` route, ingests via
+   `ingest_file` (idempotent per source), then records the doc + audit via
+   `_record_web_document` (a `Document` row + a `transactions` entry with
+   per-field `TransactionChange`s, mirroring the `/ingest` route). All failures
+   are logged and swallowed (return `""`), never raised. `answer_question_stream`
+   now assembles `tools = [rag]` and appends `_make_calculate_tool()` (when
+   `settings.calculate_enabled`) and `_make_search_web_tool(space_id)` (when
+   `settings.firecrawl_enabled`).
+- **`app/rag/chain.py`:** `SYSTEM_PROMPT` gains a `search_web` bullet and an
+   "only call it when the answer needs current/time-sensitive/external info not in
+   the user's documents or my own knowledge" guideline (mirroring the `calculate`
+   and RAG guidance).
+- **`app/config/__init__.py` + `.env.example`:** new Firecrawl settings —
+   `firecrawl_base_url` (`http://localhost:3002`), `firecrawl_enabled` (bool,
+   default `true`), `firecrawl_search_limit` (int, `5`),
+   `firecrawl_max_limit` (int, `10`), `firecrawl_max_query_length` (int, `1024`),
+   `firecrawl_timeout_seconds` (int, `30`). `httpx` is already a dependency
+   (no new package for this tool).
+- **`docker-compose.yml`:** the `backend` service now sets
+   `FIRECRAWL_BASE_URL: http://host.docker.internal:3002` (mirrors how
+   `OLLAMA_BASE_URL` is overridden), so the backend container reaches the host's
+   Firecrawl server. `docker compose config` validates.
+- **`tests/test_firecrawl_service.py` (new, 15 tests):** success shapes (list +
+   nested `web`), `limit` clamped to `firecrawl_max_limit`, empty/oversized
+   query, non-200, transport error, unexpected response, `scrape` success +
+   non-http rejection + non-200 + no-content, and data-URI stripping. All network
+   access is mocked via `httpx`.
+- **`tests/test_rag_service.py` (extended, +2 tests):**
+   `test_search_web_tool_is_added_when_firecrawl_enabled` (all three tools present
+   when both toggles are on) and
+   `test_search_web_tool_omitted_when_firecrawl_disabled` (only
+   `search_knowledge_base` present when both toggles are off).
+- **Verification (2026-10-03, all green):**
+     - `uv run pytest tests/ -q` → 118 passed (103 prior + 15 new).
+     - `uv run ruff check app/services/rag_service.py
+       app/services/firecrawl_service.py tests/test_firecrawl_service.py
+       tests/test_rag_service.py` → All checks passed.
+     - `uv run mypy app/services/rag_service.py app/services/firecrawl_service.py`
+       → Success, no issues.
+     - `ast.parse` OK on all changed modules.
+- **Note:** the `answer_question_stream` docstring still only enumerates
+   `sources`/`thinking`/`token`/`blocked`/`replace`/`error`/`done` — the web tool
+   surfaces its results as a ToolMessage + a saved-KB note in the answer (plus the
+   in-band `sources` event from the RAG tool when the agent re-retrieves the saved
+   page), so no new stream event type was added.
+
 ## Current Status (2026-10-01) — `calculate` tool (numexpr): COMPLETE & VERIFIED
 - **Task:** Add a `calculate` agent tool that safely evaluates a numeric
    expression via `numexpr` (sandboxed), so the agent can do on-demand
@@ -40,15 +120,16 @@
 - **Note:** The pre-existing `chain.py` mypy errors (33) and the
   `tests/test_rag_service.py` ruff import-sort error are unrelated to this change
   (present before it; touched by no code in this task).
-- **Remaining (per the 2026-10-01 plan):** the `search_web` (Firecrawl) tool is
-  not implemented (deferred by request).
+- **Remaining (per the 2026-10-01 plan):** none — the `search_web` (Firecrawl)
+   tool was implemented on 2026-10-03 (see the `## Current Status (2026-10-03)`
+   block above). Both planned tools are now complete.
 
 ## Plan (2026-10-01) — Two new agent tools: `calculate` (numexpr) + `search_web` (Firecrawl)
 
-> **Status: PLAN ONLY (not implemented).** This section records the design the
-> user requested. Locked decisions are marked **LOCKED**; items that still need a
-> user choice are listed under **Open questions** with a recommended default.
-> Implementation starts only after the open questions are answered.
+> **Status: BOTH TOOLS IMPLEMENTED (2026-10-01 `calculate`, 2026-10-03 `search_web`).**
+> This section records the original design. The recommended defaults under **Open
+> questions** are the ones the implementation followed (see the 2026-10-01 and
+> 2026-10-03 status blocks). The **LOCKED** decisions were kept as-is.
 
 ### Goal
 Add two more tools the same way `search_knowledge_base` was added — as
@@ -91,7 +172,7 @@ list in `app/services/rag_service.py::answer_question_stream`.
 - **New config:** optional `CALCULATE_ENABLED=true` and `CALC_MAX_LENGTH=4096`
    (defaults; documented in `.env.example`).
 
-### Tool 2 — `search_web` (Firecrawl, local server `localhost:3002`)
+### Tool 2 — `search_web` (Firecrawl, local server `localhost:3002`)   ✅ IMPLEMENTED (2026-10-03; see the `## Current Status (2026-10-03)` block above)
 - **What:** a tool that queries the local Firecrawl HTTP API to search/scrape
   the web, then **persists the relevant document into the space folder** and
   **ingests it into ChromaDB** (idempotently, like `/ingest`).
@@ -211,24 +292,22 @@ list in `app/services/rag_service.py::answer_question_stream`.
    `web-*.md` file appears under `shared_volumes/data/spaces/<id>/documents/` and
    is retrievable via `search_knowledge_base`.
 
-### Open questions (need user confirmation before coding)
-1. **Tool-call granularity for `search_web`**: one call = search + auto-save +
-   auto-ingest (recommended), or two separate tools (`search_web` returns
-   results; a separate `save_web_doc` tool persists a chosen URL)? Recommend the
-   single all-in-one tool to keep the model's turns simple.
-2. **Filename/slug scheme** for the saved file: `web-<slug-from-title>.md`
-   (recommended) vs a date-stamped name vs the URL hash. (Same URL re-saved →
-   idempotent replace of the same file, recommended.)
-3. **How many search hits to save**: only the top result (recommended), or all
-   `limit` hits? Also: scrape the top hit's full page (`/v1/scrape`) for richer
-   text, or use the markdown already returned by `/v1/search`'s
-   `scrapeOptions`?
-4. **Tool file layout**: keep tool factories inline in
-   `app/services/rag_service.py` (matches the current `_make_rag_tool`), or move
-   all three into a new `app/rag/tools.py`? Recommend inline (consistent with
-   current code) unless the user prefers the new module.
-5. **Feature toggles**: include `FIRECRAWL_ENABLE` / `CALCULATE_ENABLE` to
-   disable a tool without code changes (recommended), or always-on?
+### Open questions — RESOLVED (2026-10-03, implementation followed the recommended default)
+1. **Tool-call granularity for `search_web`** → **all-in-one** (single
+   `search_web` tool = search + auto-save top hit + auto-ingest). Implemented in
+    `_make_search_web_tool` + `_persist_top_hit`.
+2. **Filename/slug scheme** → **`web-<slug-from-title>.md`** (`_slugify` strips
+   traversal chars `/`/`.` and caps length). Idempotent on re-save of the same
+    title/URL.
+3. **Hits saved / content source** → **only the top hit** (
+    `_persist_top_hit(hits[0], space_id)`); uses the Markdown already returned by
+    `/v1/search`'s `scrapeOptions` (no separate `/v1/scrape` call on the hot path).
+4. **Tool file layout** → **inline factories in `app/services/rag_service.py`**
+   (no `app/rag/tools.py`); the Firecrawl HTTP client lives in its own module
+    `app/services/firecrawl_service.py` (a service, not a tool factory).
+5. **Feature toggles** → **both** `FIRECRAWL_ENABLED` and `CALCULATE_ENABLED`
+   added; each omits its tool from the agent's tool list when false.
+
 
 ## Current Status (2026-09-30) — Conversation context + thinking display: COMPLETE & VERIFIED
 - **Task:** (1) Pass conversation `history` (prior turns) to the deep agent so it

@@ -15,7 +15,7 @@ and all file access is confined to the single space skills directory.
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 from deepagents import create_deep_agent
 from deepagents.backends.filesystem import FilesystemBackend
@@ -29,7 +29,12 @@ logger = logging.getLogger(__name__)
 
 # Read-only file tools. Omitting ``write_file`` / ``edit_file`` / ``delete`` /
 # ``execute`` makes the agent able to explore and read skill files only.
-_READ_ONLY_FS_TOOLS = ["ls", "read_file", "glob", "grep"]
+_READ_ONLY_FS_TOOLS: list[Literal["ls", "read_file", "glob", "grep"]] = [
+    "ls",
+    "read_file",
+    "glob",
+    "grep",
+]
 
 SYSTEM_PROMPT = (
     "You are a helpful assistant.\n\n"
@@ -39,6 +44,10 @@ SYSTEM_PROMPT = (
     "- `calculate`: safely evaluates a numeric/math expression (addition, "
     "multiplication, powers, square roots, trigonometry, and other "
     "arithmetic operations). Use it for genuine numeric computation only.\n"
+    "- `search_web`: searches the web (via the local Firecrawl service) for "
+    "up-to-date or external information and saves the top result into the "
+    "knowledge base. Use it only when the answer needs information not in the "
+    "user's own documents.\n"
     "- File tools (`ls`, `read_file`, `glob`, `grep`): read-only access to the "
     "space's saved skills. A list of available skills (name, description, and "
     "`SKILL.md` path) is supplied in the system context under the Skills System "
@@ -53,6 +62,10 @@ SYSTEM_PROMPT = (
     "- Only call `calculate` when the question genuinely requires a numeric "
     "computation (e.g. arithmetic, algebra, trigonometry, statistics). Do not "
     "use it for non-numeric questions.\n"
+    "- Only call `search_web` when the answer needs current, time-sensitive, or "
+    "external information that the user's documents and your own general "
+    "knowledge do not cover (e.g. latest news, current prices, live facts). Do "
+    "not call it for general or world-knowledge questions you already know.\n"
     "- When a listed skill's description matches the user's request, read that "
     "skill's `SKILL.md` with `read_file` (pass a generous `limit`, e.g. 1000, "
     "since skill files are long) and follow its instructions. Use the file tools "
@@ -99,13 +112,37 @@ def create_assistant(tools: list[BaseTool], skills_dir: Path | None = None) -> A
       )
     logger.info("Created tool-aware agent with model: %s", settings.ollama_llm)
 
-    common = dict(model=model, tools=tools, system_prompt=SYSTEM_PROMPT)
     if skills_dir is None:
-        return create_deep_agent(**common)
+        return create_deep_agent(
+            model=model,
+            tools=tools,
+            system_prompt=SYSTEM_PROMPT,
+        )
 
     backend = _confined_skills_backend(skills_dir)
     read_only_fs = FilesystemMiddleware(
         backend=backend,
-        tools=_READ_ONLY_FS_TOOLS,
+        tools=cast(
+            list[
+                Literal[
+                    "ls",
+                    "read_file",
+                    "write_file",
+                    "edit_file",
+                    "delete",
+                    "glob",
+                    "grep",
+                    "execute",
+                ]
+            ],
+            _READ_ONLY_FS_TOOLS,
+         ),
+      )
+    return create_deep_agent(
+        model=model,
+        tools=tools,
+        system_prompt=SYSTEM_PROMPT,
+        skills=["/"],
+        backend=backend,
+        middleware=[read_only_fs],
     )
-    return create_deep_agent(**common, skills=["/"], backend=backend, middleware=[read_only_fs])

@@ -482,8 +482,10 @@ Whitespace is syntax in Python, YAML, and configuration files. An edit is not co
 4. For Python:
    - Use exactly 4 ASCII spaces per indentation level. Never use tabs.
    - Align statements in the same suite, including docstrings and comments.
-   - Check for the recurring extra space before multi-line docstrings.
-   - Parse the entire file with `ast.parse()`.
+   - For multi-line docstrings, verify that both the opening and closing triple-quote lines have the same indentation as other statements in the block.
+   - Do not treat the text inside a docstring as Python indentation; only verify it if maintaining documentation formatting.
+   - Check for the recurring extra space before opening or closing docstring delimiters.
+   - Parse the entire file with ast.parse().
 5. For YAML and configuration files:
    - Use spaces only and preserve the existing indentation style.
    - Match a sibling entry at the same structural level.

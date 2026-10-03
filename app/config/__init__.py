@@ -48,6 +48,22 @@ class Settings(BaseSettings):
     # Maximum length (in characters) of an expression `calculate` will evaluate.
     calc_max_length: int = 4096
 
+    # search_web tool (local Firecrawl server, web search + scrape -> KB ingestion)
+    # Base URL of the local Firecrawl server. Local dev (uvicorn on host) uses
+    # localhost; docker-compose.yml overrides this to host.docker.internal.
+    firecrawl_base_url: str = "http://localhost:3002"
+    # Enable/disable the `search_web` tool without a code change. When false, the
+    # tool is omitted from the agent's tool list.
+    firecrawl_enabled: bool = True
+    # Number of search hits to fetch (top-k) from Firecrawl.
+    firecrawl_search_limit: int = 5
+    # Maximum allowed firecrawl_search_limit (hard cap).
+    firecrawl_max_limit: int = 10
+    # Maximum length (in characters) of a search query / scrape URL.
+    firecrawl_max_query_length: int = 1024
+    # HTTP timeout (seconds) for a single Firecrawl request.
+    firecrawl_timeout_seconds: int = 30
+
     # Logging configuration
     log_level: str = "INFO"
 

@@ -25,9 +25,12 @@ services:
         # The Postgres DB is a sibling service, reached by its compose name.
         # Overrides the SQLite default from .env so the stack uses Postgres.
         DATABASE_URL: postgresql+asyncpg://agent:agent@db:5432/agent
-        # Documents + skills live under <DATA_DIRECTORY>/spaces/<id>/...;
-        # persist them into the shared volume (mounted at /data in-container).
+         # Documents + skills live under <DATA_DIRECTORY>/spaces/<id>/...;
+         # persist them into the shared volume (mounted at /data in-container).
         DATA_DIRECTORY: /data
+         # The Firecrawl web-search server runs on the host; reach it via
+         # host.docker.internal so the backend container can call /v1/search.
+        FIRECRAWL_BASE_URL: http://host.docker.internal:3002
     volumes:
            - ${DATA_DIRECTORY:-./shared_volumes/data}:/data
     depends_on:

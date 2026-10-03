@@ -15,8 +15,9 @@ pre-built list of v2 chunks, so no real model, vector store, or DB is touched.
 import asyncio
 from unittest.mock import MagicMock, patch
 
-from langchain_core.messages import AIMessageChunk, AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
+from app.config import settings
 from app.models.chat import ChatMessage
 from app.services.rag_service import answer_question, answer_question_stream
 
@@ -375,3 +376,63 @@ def test_answer_question_stream_passes_history_to_agent():
     assert isinstance(messages[0], HumanMessage) and messages[0].content == "Hello"
     assert isinstance(messages[1], AIMessage) and messages[1].content == "Hi! How can I help?"
     assert isinstance(messages[2], HumanMessage) and messages[2].content == "What's your name?"
+
+
+def test_search_web_tool_is_added_when_firecrawl_enabled():
+    """The `search_web` tool is wired into the agent when Firecrawl is enabled."""
+    chunks = [_msg_chunk("model", "ok")]
+    agent = _make_agent(chunks)
+
+    with (
+        patch.object(settings, "firecrawl_enabled", True),
+        patch.object(settings, "calculate_enabled", True),
+        patch(
+            "app.services.rag_service.check_input",
+            return_value=MagicMock(allowed=True, message="q"),
+        ),
+        patch(
+            "app.services.rag_service.check_output",
+            return_value=MagicMock(allowed=True, message="ok"),
+        ),
+        patch(
+            "app.services.rag_service.create_assistant",
+            return_value=agent,
+        ) as mock_create,
+    ):
+        _collect("latest news")
+
+    tools = mock_create.call_args.kwargs["tools"]
+    names = {t.name for t in tools}
+    assert "search_web" in names
+    assert "search_knowledge_base" in names
+    assert "calculate" in names
+
+
+def test_search_web_tool_omitted_when_firecrawl_disabled():
+    """The `search_web` tool is not added when Firecrawl is disabled."""
+    chunks = [_msg_chunk("model", "ok")]
+    agent = _make_agent(chunks)
+
+    with (
+        patch.object(settings, "firecrawl_enabled", False),
+        patch.object(settings, "calculate_enabled", False),
+        patch(
+            "app.services.rag_service.check_input",
+            return_value=MagicMock(allowed=True, message="q"),
+        ),
+        patch(
+            "app.services.rag_service.check_output",
+            return_value=MagicMock(allowed=True, message="ok"),
+        ),
+        patch(
+            "app.services.rag_service.create_assistant",
+            return_value=agent,
+        ) as mock_create,
+    ):
+        _collect("hello")
+
+    tools = mock_create.call_args.kwargs["tools"]
+    names = {t.name for t in tools}
+    assert "search_web" not in names
+    assert "calculate" not in names
+    assert names == {"search_knowledge_base"}
