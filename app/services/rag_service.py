@@ -25,6 +25,7 @@ from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import StructuredTool
 from langgraph.config import get_stream_writer
+from sqlalchemy import select
 
 from app.config import settings
 from app.db.models import Document as DbDocument
@@ -464,24 +465,42 @@ async def _record_web_document(
     session = session_factory()
     try:
         content = markdown.encode("utf-8")
-        doc = DbDocument(
-            space_id=space_id,
-            filename=filename,
-            file_path=str(destination),
-            size_bytes=len(content),
-            mime_type="text/markdown",
-            content_hash=hashlib.sha256(content).hexdigest(),
-            chroma_source=f"sp_{space_id}/{filename}",
-        )
-        session.add(doc)
-        await session.flush()   # populate doc.id for the audit transaction
+        existing = (
+            await session.execute(
+                select(DbDocument).where(
+                    DbDocument.space_id == space_id,
+                    DbDocument.filename == filename,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            doc = DbDocument(
+                space_id=space_id,
+                filename=filename,
+                file_path=str(destination),
+                size_bytes=len(content),
+                mime_type="text/markdown",
+                content_hash=hashlib.sha256(content).hexdigest(),
+                chroma_source=f"sp_{space_id}/{filename}",
+            )
+            session.add(doc)
+            await session.flush()    # populate doc.id for the audit transaction
+        else:
+            doc = existing
+            doc.file_path = str(destination)
+            doc.size_bytes = len(content)
+            doc.mime_type = "text/markdown"
+            doc.content_hash = hashlib.sha256(content).hexdigest()
+            doc.chroma_source = f"sp_{space_id}/{filename}"
+            await session.flush()
+        action = "create" if existing is None else "update"
         transaction = Transaction(
             space_id=space_id,
-            action="create",
+            action=action,
             entity_type="document",
             entity_id=doc.id,
             actor="agent",
-        )
+         )
         session.add(transaction)
         await session.flush()   # populate transaction.id
         for field, value in (

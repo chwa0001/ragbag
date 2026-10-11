@@ -18,8 +18,13 @@ from unittest.mock import MagicMock, patch
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
 from app.config import settings
+from app.db import models
 from app.models.chat import ChatMessage
-from app.services.rag_service import answer_question, answer_question_stream
+from app.services.rag_service import (
+     _record_web_document,
+    answer_question,
+    answer_question_stream,
+)
 
 
 def _make_agent(chunks):
@@ -436,3 +441,53 @@ def test_search_web_tool_omitted_when_firecrawl_disabled():
     assert "search_web" not in names
     assert "calculate" not in names
     assert names == {"search_knowledge_base"}
+
+
+async def test_record_web_document_upserts_on_re_save(db_engine):
+    """Re-saving the same (space_id, filename) must update, not raise IntegrityError.
+
+    The ``documents`` table has ``UniqueConstraint(space_id, filename)``; a second
+    save of a same-titled web page must upsert the existing row (recorded as an
+    ``update`` transaction) instead of inserting a duplicate, which previously
+    raised ``IntegrityError``.
+    """
+    from pathlib import Path
+
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False, class_=AsyncSession)
+
+    space = models.Space(name="web-test", description="re-save test")
+    async with factory() as seed:
+        seed.add(space)
+        await seed.flush()
+    sid = space.id
+
+    destination = Path("/tmp/web-amd-stock.md")
+    with patch(
+        "app.services.rag_service.get_session_factory",
+        return_value=factory,
+     ):
+        await _record_web_document(
+            sid, "web-amd-stock.md", destination, "# AMD\nc1", "http://x", "AMD stock"
+        )
+        # Second save of the same (space, filename): must upsert, never raise.
+        await _record_web_document(
+            sid, "web-amd-stock.md", destination, "# AMD\nc2", "http://y", "AMD stock"
+        )
+
+    async with factory() as s:
+        docs = (
+            await s.execute(
+                select(models.Document).where(models.Document.space_id == sid)
+            )
+        ).scalars().all()
+        assert len(docs) == 1
+        assert docs[0].filename == "web-amd-stock.md"
+        txns = (
+            await s.execute(
+                select(models.Transaction).where(models.Transaction.space_id == sid)
+            )
+        ).scalars().all()
+        assert sorted(t.action for t in txns) == ["create", "update"]

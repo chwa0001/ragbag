@@ -93,9 +93,13 @@ Persist vectors in ChromaDB.
 
 ## Retrieval Pipeline (tool-aware agent)
 
-Default chat answers directly from the model's own general knowledge. RAG is a
-**tool** (`search_knowledge_base`) the model calls *only* when a question
-genuinely needs the user's ingested documents — it is not forced on every turn.
+Default chat answers directly from the model's own general knowledge. The model
+decides, per turn, which of its tools to call — RAG is a **tool**
+(`search_knowledge_base`) called *only* when a question genuinely needs the
+user's ingested documents (never forced on every turn). It is joined by two more
+model-decided tools: `calculate` (sandboxed numeric evaluation) and `search_web`
+(web search via the local Firecrawl service, which can save a page into the
+space's KB — see the tool list below).
 Skills are loaded **natively** (no custom `load_skill` tool): the space's saved
 Agent Skills on disk are exposed through Deep Agents' `SkillsMiddleware` + a
 read-only `FilesystemMiddleware`, and the agent loads a skill's full instructions
@@ -131,6 +135,31 @@ that confined directory. The service
    the `sources` event.
 
 Keep RAG a **tool** (model-decided), not a forced pre-step.
+
+The agent is built with **three model-decided tools**, each gated by a config
+flag so it can be toggled without a code change (assembled in
+`answer_question_stream`, `app/services/rag_service.py`):
+
+- `search_knowledge_base` (RAG, always present) — retrieves passages from the
+  user's ingested documents.
+- `calculate` (`CALCULATE_ENABLED`, default `true`) — safely evaluates a numeric
+  / math expression via `numexpr` (sandboxed; no `__import__` / `os` / `eval`).
+- `search_web` (`FIRECRAWL_ENABLED`, default `true`) — searches the web via the
+  local Firecrawl service (`FIRECRAWL_BASE_URL`, default `http://localhost:3002`);
+  when a `space_id` is given it persists the top hit's Markdown into the space's
+  KB and re-ingests it, so the page becomes retrievable by
+  `search_knowledge_base`.
+
+**ChromaDB retrieval is scoped per space** via an **exact-match `where`-filter on
+the scalar string `space_id`** (e.g. `{"space_id": "5"}`, built by `_space_filter`
+in `app/services/rag_service.py`). ChromaDB 1.5.x only supports exact-match
+filters (no prefix / `$contains` / `$gt`), so retrieval filters on the `space_id`
+*scalar* rather than prefix-matching the `source` string. Every chunk *also*
+carries a composite `source = sp_<space_id>/<filename>` key, used solely for
+per-source delete-then-add idempotency — `upsert_file`
+(`app/rag/pipeline.py`) deletes chunks by `source` before adding, so
+re-ingesting the same file replaces its chunks instead of duplicating them.
+`list_knowledge_base` filters by `space_id`; `purge_source` deletes by `source`.
 
 ---
 
@@ -343,13 +372,22 @@ Input/output guardrails are powered by **Guardrails-AI** (`guardrails-ai`, PyPI
 - `guardrails-ai-valid-length` — max length in characters (`TokenLimit`)
 - `guardrails-ai-regex-match` — regex pattern blocking (`Regex`) and invisible/hidden text (`InvisibleText`)
 
-Keep guardrails **rule-based and model-free** — do not introduce validators that require
-downloading an ML model (e.g. toxicity/BERT/LLM-based validators). The public interface is
-stable: `check_input(text)` and `check_output(prompt, output)` in
-`app/services/guardrail_service.py` return a `GuardResult(allowed, message)`; do not change that
-contract. Configured scanner names (`BanSubstrings`, `TokenLimit`, `InvisibleText`, `Regex`) and
-their `GUARDRAIL_*` env vars must stay in sync with `app/config/__init__.py`, `.env.example`,
-`README.md`, and the tests in `tests/test_guardrail_service.py`.
+On top of these blocking validators, **Presidio** provides PII **masking** (not
+blocking) when `PII`/`DetectPII` is listed in the scanner env vars
+(`GUARDRAIL_INPUT_SCANNERS`, `GUARDRAIL_OUTPUT_SCANNERS`): detected PII is
+anonymized in-place (`_mask_pii` in `app/services/guardrail_service.py`) before the
+blocking scanners run, and the chat service surfaces the masked answer as a
+`replace` stream event. PII masking is opt-in via the scanner list and its
+`GUARDRAIL_PII_*` env vars.
+
+Keep the **blocking** validators **rule-based and model-free** — do not introduce
+blocking validators that require downloading an ML model (e.g. toxicity/BERT/LLM-
+based validators). The public interface is stable: `check_input(text)` and
+`check_output(prompt, output)` in `app/services/guardrail_service.py` return a
+`GuardResult(allowed, message)`; do not change that contract. Configured scanner
+names (`BanSubstrings`, `TokenLimit`, `InvisibleText`, `Regex`, `PII`) and their
+`GUARDRAIL_*` env vars must stay in sync with `app/config/__init__.py`,
+`.env.example`, `README.md`, and the tests in `tests/test_guardrail_service.py`.
 
 ---
 

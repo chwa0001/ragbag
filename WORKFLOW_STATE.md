@@ -2,6 +2,54 @@
 
 # Workflow State
 
+## Current Status (2026-10-04) — `search_web` re-save `IntegrityError` fix (`_record_web_document` upsert): COMPLETE & VERIFIED
+- **Task:** Fix the `app.services.rag_service - WARNING - Audit/DB record for
+   web doc failed: IntegrityError` raised when the `search_web` tool persists the
+   top hit of a page whose title has been saved before.
+- **Root cause:** `_persist_top_hit` derives a deterministic, title-based filename
+   (`web-<slug>.md`, via `_slugify`). Re-saving the same-titled page produces the
+   same filename, and `_record_web_document` did a **plain insert**
+   (`session.add(DbDocument(...))` then `await session.flush()`) with no
+   existence check. The `documents` table has `UniqueConstraint(space_id,
+   filename)` (`uq_documents_space_filename`, `app/db/models.py:94`), so the
+   second insert of the same `(space_id, filename)` violated the constraint and
+   `flush()` raised `IntegrityError`, caught + logged at
+   `app/services/rag_service.py:444`. The error was **non-fatal** — the file is
+   already written to disk and ingested into ChromaDB via `ingest_file` (which
+   is idempotent, deleting chunks by `source` first); only the `Document` row +
+   audit `transactions` entry failed to persist.
+- **Note on ChromaDB filtering:** the `IntegrityError` was **not** in ChromaDB.
+   ChromaDB retrieval is already correct — it scopes to a space via an
+   **exact-match `where`-filter on the scalar string `space_id`**
+   (`_space_filter`, `{"space_id": "5"}`), because ChromaDB 1.5.x only supports
+   exact-match filters (no prefix / `$contains`). Each chunk also carries a
+   composite `source = sp_<space_id>/<filename>` (used solely for per-source
+   delete-then-add idempotency in `upsert_file`, `list_knowledge_base`, and
+   `purge_source`); the filename is *embedded* in `source`, not a separate
+   metadata field.
+- **`app/services/rag_service.py` (`_record_web_document`):** convert the plain
+   insert into an **upsert**. Before inserting, look up an existing row with
+   `select(DbDocument).where(space_id == ..., filename == ...).scalar_one_or_none()`.
+   If `None`, insert a new `DbDocument` (unchanged); if present, update its
+   `file_path`, `size_bytes`, `mime_type`, `content_hash`, and `chroma_source`
+   and flush. The audit `Transaction.action` is now `"create"` for a new row and
+   `"update"` for a re-save. Added `from sqlalchemy import select` (third-party
+   import, before the `app.*` block).
+- **`tests/test_rag_service.py` (new test):**
+   `test_record_web_document_upserts_on_re_save` — seeds a space, calls
+   `_record_web_document` twice for the **same** `(space_id, filename)`, and
+   asserts exactly **one** `Document` row plus two `Transaction`s with actions
+   `["create", "update"]`. (Before the fix this raised `IntegrityError`.)
+- **Verification (2026-10-04, all green):**
+   - `uv run pytest tests/ -q` → 119 passed (118 prior + 1 new).
+   - `uv run ruff check app/services/rag_service.py tests/test_rag_service.py`
+      → All checks passed.
+   - `ast.parse` OK on all changed modules.
+- **Note:** the pre-existing `.env.example` change
+   (`GUARDRAIL_PII_ENTITIES=EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IP_ADDRESS,
+   US_SSN,SG_NRIC_FIN`) was already in the working tree from earlier work; it was
+   left as-is.
+
 ## Current Status (2026-10-03) — `search_web` tool (Firecrawl): COMPLETE & VERIFIED
 - **Task:** Finish the second planned agent tool — `search_web` — wiring the
    local Firecrawl server (`localhost:3002`) as a **LangChain `StructuredTool`**
